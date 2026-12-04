@@ -12,6 +12,7 @@
 #include "SampleFile.h"
 #include "SfzTypes.h"
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -54,6 +55,8 @@ struct Instrument
     uint64_t estimatedBytes = 0;                 // vor dem Laden geschätzter Speicherbedarf der Samples
     bool notEnoughMemory = false;                // Laden abgelehnt (zu groß für diesen Rechner)
     bool fileMissing = false;                    // SFZ- bzw. EXS-Datei nicht lesbar (z. B. inzwischen gelöscht)
+    bool cancelled = false;                      // Laden über das Abbruch-Flag abgebrochen (MemoryGuard::cancel):
+                                                 // unvollständig – der Aufrufer verwirft es ohne Meldung
 
     // Keyswitches: Tastenbereich und Standard-Artikulation (-1 = keine)
     int keyswitchLow = -1, keyswitchHigh = -1;
@@ -70,12 +73,22 @@ struct Instrument
 //  2. nur wenn es knapp wird: genauer Bedarf aus den Kopfdaten jeder Datei (sampleMemoryFromHeader). Danach: laden;
 //     oder erst das aktuelle Instrument freigeben (releaseCurrent), wenn beide zusammen nicht passen; oder ablehnen,
 //     wenn das neue allein schon zu groß ist (Instrument ohne Regionen, notEnoughMemory, Hinweis mit genauem Bedarf).
+//
+// Abbruch (seit 1.0.4): Zeigt 'cancel' auf ein gesetztes Flag, bricht das Laden ab – vor jeder Sample-Datei, bei der
+// Speicherschätzung je Datei, bei der EXS-Samplesuche und in loadSampleFile je Block (1 MB). Das Ergebnis ist dann
+// ein Instrument mit cancelled = true, ohne Warnung "cancelled". Die Engine bleibt so ohne JUCE: Das Plugin setzt
+// das Flag (z. B. beim Beenden), statt dass die Engine threadShouldExit() abfragt.
+// Hinweis: Trotz des Namens ist MemoryGuard damit auch der Lade-Kontext; hasBudget() sagt nur, ob es ein
+// Speicherbudget gibt – das Abbruch-Flag wirkt unabhängig davon, auch ohne Budget.
 struct MemoryGuard
 {
     uint64_t budgetBytes = 0;                 // höchstens so viel für die Samples eines Instruments (0 = keine Prüfung)
     uint64_t currentBytes = 0;                // belegt vom gerade geladenen Instrument
     std::function<void()> releaseCurrent;     // aktuelles Instrument freigeben und warten, bis es weg ist
-    explicit operator bool() const noexcept { return budgetBytes > 0; }
+    const std::atomic<bool>* cancel = nullptr;   // gesetzt = Laden abbrechen (nullptr = nie)
+    // Gibt es ein Speicherbudget? (bis 1.0.3 „operator bool“ – „if (guard)“ las sich wie „gibt es einen Guard“)
+    bool hasBudget() const noexcept { return budgetBytes > 0; }
+    bool cancelled() const noexcept { return cancel != nullptr && cancel->load(); }
 };
 
 // Pfade mit '/' als Trenner. Lesefehler der SFZ-Datei landen in warnings.

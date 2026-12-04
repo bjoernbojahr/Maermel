@@ -11,10 +11,12 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <set>
 #include <utility>
+#include <vector>
 
 namespace maermel
 {

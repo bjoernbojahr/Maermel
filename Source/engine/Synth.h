@@ -54,9 +54,12 @@
 #include "Instrument.h"
 #include "chorus/AnalogChorus.h"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <memory>
+#include <utility>
 
 namespace maermel
 {

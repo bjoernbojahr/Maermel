@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <fstream>
 #include <iterator>
 #include <set>
@@ -54,7 +55,8 @@ std::string withSuffix (const std::string& name, int n)
 }
 } // namespace
 
-ExsConversion convertExsToSfz (const std::string& exsPath, const std::string& samplesFolderName)
+ExsConversion convertExsToSfz (const std::string& exsPath, const std::string& samplesFolderName,
+                               const std::atomic<bool>* cancel)
 {
     ExsConversion result;
 
@@ -128,10 +130,18 @@ ExsConversion convertExsToSfz (const std::string& exsPath, const std::string& sa
     // Gewählt wird der Ort, an dem die meisten Samples gefunden werden.
     exs::SamplePathResult best;
     bool haveBest = false;
+    // Abbruch-Prüfung im Callback, ohne den exs::-Code zu ändern: Bei gesetztem Flag gilt jede weitere Datei als
+    // "nicht gefunden" – die Suche läuft dann schnell zu Ende, ohne die Platte zu berühren. Danach EINMAL prüfen.
+    auto existsUnlessCancelled = [cancel] (const std::string& path)
+    {
+        if (cancel != nullptr && cancel->load())
+            return false;
+        return fileExists (path);
+    };
     for (auto strategy : { exs::SamplePathStrategy::NextToExs, exs::SamplePathStrategy::ExsFolderPlusSubfolder,
                            exs::SamplePathStrategy::OriginalPath })
     {
-        auto candidate = exs::resolveSamplePaths (exsInstrument, exsFolder, strategy, {}, fileExists);
+        auto candidate = exs::resolveSamplePaths (exsInstrument, exsFolder, strategy, {}, existsUnlessCancelled);
         if (! haveBest || candidate.found > best.found)
         {
             best = candidate;
@@ -139,6 +149,12 @@ ExsConversion convertExsToSfz (const std::string& exsPath, const std::string& sa
         }
         if (best.missing == 0)
             break;
+    }
+    if (cancel != nullptr && cancel->load())
+    {
+        result.cancelled = true;
+        result.error = "cancelled";
+        return result;
     }
     result.found = best.found;
     result.missing = best.missing;
@@ -195,7 +211,14 @@ ExsConversion convertExsToSfz (const std::string& exsPath, const std::string& sa
 std::unique_ptr<Instrument> loadExsInstrument (const std::string& exsPath, const MemoryGuard& guard)
 {
     // Im Speicher: Samples an ihrem Ort verwenden, nichts kopieren
-    const ExsConversion conversion = convertExsToSfz (exsPath);
+    const ExsConversion conversion = convertExsToSfz (exsPath, {}, guard.cancel);
+    if (conversion.cancelled)
+    {
+        auto cancelled = std::make_unique<Instrument>();
+        cancelled->sfzPath = exsPath;
+        cancelled->cancelled = true;                   // ohne Meldung verwerfen (siehe MemoryGuard)
+        return cancelled;
+    }
     if (! conversion.ok)
     {
         auto failed = std::make_unique<Instrument>();

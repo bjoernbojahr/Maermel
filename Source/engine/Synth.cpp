@@ -10,7 +10,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cmath>
+#include <cstring>   // std::memcpy (Gegenprobe in Debug-Builds)
 
 namespace maermel
 {
@@ -64,6 +66,7 @@ void Synth::prepare (double hostSampleRate)
     monoNote = -1;
     lastMonoPitch = -1.0;
     noteHadAttackVoices.fill (false);
+    crushRunning = false;   // Lo-Fi-Ketten beim nächsten Einsatz frisch einrichten – Emphasis hängt von der Samplerate ab
 }
 
 void Synth::setEnvelope (const Envelope::Params& params)
@@ -1136,6 +1139,9 @@ bool Synth::renderVoice (Voice& v, float* left, float* right, int numSamples)
     }
     const float driveGain = blockDriveGain;
     const float driveMakeup = blockDriveMakeup;
+    // Teil der Schrittweite, der im Block gleich bleibt (seit 1.0.4): einmal hier statt je Sample. Gleiche Reihenfolge
+    // der Multiplikationen wie unten in der Schleife (C++ rechnet von links nach rechts), deshalb bitgleich.
+    const double blockStep = v.baseIncrement * bendFactor * fineFactor;
 
     for (int i = 0; i < numSamples; ++i)
     {
@@ -1151,6 +1157,8 @@ bool Synth::renderVoice (Voice& v, float* left, float* right, int numSamples)
         // (Seit 23.11.2026; vorher wurde loopStart - 1 gelesen. Hörbar bei Single-Cycle-Wellenformen, wo der Loop
         // nur wenige Samples lang ist: zusätzliche Obertöne in jeder Periode.) Beim ersten Hineinlaufen in den Loop
         // (noch kein Rücksprung) ist loopStart - 1 dagegen richtig.
+        // Wird hier eine Bedingung geändert, muss allInside (weiter unten) mitgezogen werden.
+        // Die Gegenprobe in Debug-Builds meldet es sonst.
         auto frameValue = [&] (int64_t f, int ch) -> float
         {
             if (loopActive)
@@ -1192,18 +1200,52 @@ bool Synth::renderVoice (Voice& v, float* left, float* right, int numSamples)
             gain *= v.fadeGain;
         }
 
+        // Liegen alle vier Stützpunkte (idx − 1 … idx + 2) sicher im Sample und nicht an einem Loop-Rand, würde
+        // frameValue jeden Index unverändert an d.valueAt weitergeben. Dann direkt lesen: gleiches Ergebnis (bitgleich),
+        // aber ohne die Abfragen je Punkt – das ist der Normalfall in der Mitte eines Samples.
+        // Die Bedingungen entsprechen genau denen in frameValue:
+        //  - idx − 1 >= 0 (sonst würde auf 0 geklemmt) und idx + 2 <= endFrame (sonst 0.0f hinter dem Ende)
+        //  - Loop aktiv: idx + 2 <= loopEnd (sonst Sprung an den Loop-Anfang) und, nach dem ersten Rücksprung,
+        //    idx − 1 >= loopStart (sonst Umleitung ans Loop-Ende)
+        const bool allInside = idx >= 1 && idx + 2 <= endFrame
+                               && (! loopActive
+                                   || (idx + 2 <= r.loopEnd && (! v.loopWrapped || idx - 1 >= r.loopStart)));
+
         float outL, outR;
-        const float s0 = hermite (frameValue (idx - 1, 0), frameValue (idx, 0),
-                                  frameValue (idx + 1, 0), frameValue (idx + 2, 0), t);
-        if (channels == 1)
+        if (allInside)
         {
-            outL = outR = s0;
+           #ifndef NDEBUG
+            // Gegenprobe nur in Debug-Builds: Der schnelle Weg muss für alle vier Stützpunkte genau das liefern, was
+            // frameValue liefern würde. Schlägt an, wenn frameValue geändert wurde, allInside aber nicht.
+            // Verglichen werden die Bits statt mit ==, weil Float-Dateien NaN enthalten können
+            // (NaN == NaN wäre falsch, obwohl beide Wege dasselbe liefern).
+            for (int64_t k = idx - 1; k <= idx + 2; ++k)
+            {
+                for (int ch = 0; ch < std::min (channels, 2); ++ch)
+                {
+                    const float fast = d.valueAt (k, ch);
+                    const float slow = frameValue (k, ch);
+                    uint32_t fastBits = 0, slowBits = 0;
+                    std::memcpy (&fastBits, &fast, sizeof fastBits);
+                    std::memcpy (&slowBits, &slow, sizeof slowBits);
+                    assert (fastBits == slowBits);
+                }
+            }
+           #endif
+            outL = hermite (d.valueAt (idx - 1, 0), d.valueAt (idx, 0), d.valueAt (idx + 1, 0), d.valueAt (idx + 2, 0), t);
+            if (channels == 1)
+                outR = outL;
+            else
+                outR = hermite (d.valueAt (idx - 1, 1), d.valueAt (idx, 1), d.valueAt (idx + 1, 1), d.valueAt (idx + 2, 1), t);
         }
         else
         {
-            outL = s0;
-            outR = hermite (frameValue (idx - 1, 1), frameValue (idx, 1),
-                            frameValue (idx + 1, 1), frameValue (idx + 2, 1), t);
+            // Sample-Anfang, Sample-Ende oder Loop-Rand: wie bisher über frameValue
+            outL = hermite (frameValue (idx - 1, 0), frameValue (idx, 0), frameValue (idx + 1, 0), frameValue (idx + 2, 0), t);
+            if (channels == 1)
+                outR = outL;
+            else
+                outR = hermite (frameValue (idx - 1, 1), frameValue (idx, 1), frameValue (idx + 1, 1), frameValue (idx + 2, 1), t);
         }
 
         // Pro Stimme: Velocity → Drive (2-fach überabgetastet) → Filter. Crush wirkt erst am Ende auf die Summe
@@ -1234,7 +1276,7 @@ bool Synth::renderVoice (Voice& v, float* left, float* right, int numSamples)
                 v.glideFactor = 1.0;
         }
 
-        v.position += v.baseIncrement * bendFactor * fineFactor * v.glideFactor * lfoPitchFactor;
+        v.position += blockStep * v.glideFactor * lfoPitchFactor;
 
         if (loopActive && v.position >= (double) (r.loopEnd + 1))
         {
@@ -1446,7 +1488,7 @@ void Synth::CrushChain::configure (int newHalfHold, float directRateHz, double s
     // Emphasis: klassisch 50/15 µs (Eckfrequenzen ≈ 3,2 / 10,6 kHz) oder mitwandernd (gleiches Verhältnis,
     // obere Ecke knapp unter der halben Crush-Rate, z. B. Crush 11 kHz: ≈ 1,6 / 5,3 kHz)
     double t1 = 50.0e-6, t2 = 15.0e-6;
-    if (kCrushEmphasis == 2)
+    if constexpr (kCrushEmphasis == 2)   // constexpr: Auswahl beim Übersetzen (sonst Warnung C4127 in Visual Studio)
     {
         const double upper = 0.48 * (double) rate;                     // obere Ecke (Hz)
         t2 = 1.0 / (2.0 * 3.14159265358979323846 * upper);

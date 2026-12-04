@@ -15,6 +15,7 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <utility>
 
 namespace maermel
 {
@@ -231,13 +232,20 @@ std::unique_ptr<Instrument> buildInstrument (const ParsedInstrument& parsed, con
     SamplePathResolver paths (sfzPath);
 
     // Speicherschutz in zwei Stufen (siehe MemoryGuard): erst schnell über die Dateigrößen, genau nur wenn es knapp wird
-    if (guard)
+    if (guard.hasBudget())
     {
         std::vector<std::string> files;
         std::set<std::string> seen;
         uint64_t fileBytes = 0;
         for (const Region& region : parsed.regions)
         {
+            // Abbruch je Datei: Bei 2000 Samples auf einem Netzlaufwerk kann schon dieses Öffnen mehrere Sekunden
+            // dauern (bei fehlenden Dateien inklusive der Ersatzsuchen im SamplePathResolver)
+            if (guard.cancelled())
+            {
+                inst->cancelled = true;
+                return inst;
+            }
             const std::string& fullPath = paths.resolve (region.samplePath);
             if (seen.insert (fullPath).second)
             {
@@ -251,6 +259,11 @@ std::unique_ptr<Instrument> buildInstrument (const ParsedInstrument& parsed, con
             need = 0;                                                    // Stufe 2: genau aus den Kopfdaten
             for (const auto& file : files)
             {
+                if (guard.cancelled())
+                {
+                    inst->cancelled = true;
+                    return inst;
+                }
                 const uint64_t exact = sampleMemoryFromHeader (file);
                 need += exact > 0 ? exact : fileSizeOf (file) * 2;       // unbekanntes Format: vorsichtig
             }
@@ -280,6 +293,13 @@ std::unique_ptr<Instrument> buildInstrument (const ParsedInstrument& parsed, con
 
     for (const Region& region : parsed.regions)
     {
+        // Abbruch vor jeder Sample-Datei (innerhalb einer Datei prüft loadSampleFile je Block). Bereits geladene
+        // Samples gibt der shared_ptr-Cache frei, sobald das abgebrochene Instrument verworfen wird.
+        if (guard.cancelled())
+        {
+            inst->cancelled = true;
+            return inst;
+        }
         const std::string& fullPath = paths.resolve (region.samplePath);
 
         std::shared_ptr<const SampleData> sample;
@@ -292,11 +312,19 @@ std::unique_ptr<Instrument> buildInstrument (const ParsedInstrument& parsed, con
         {
             auto data = std::make_shared<SampleData>();
             std::string error;
-            if (loadSampleFile (fullPath, *data, error))
+            if (loadSampleFile (fullPath, *data, error, guard.cancel))
             {
                 sample = data;
                 cache[fullPath] = data;
                 inst->sampleMemoryBytes += data->memoryBytes();
+            }
+            else if (guard.cancelled())
+            {
+                // Reihenfolge wichtig: ZUERST das Flag prüfen. Ein Abbruch ist kein Fehler dieses Samples und darf
+                // weder in den Loading notes noch im Logfile als "cancelled" auftauchen. Ein halb geladenes Sample
+                // kommt nie in den Cache (dorthin wandert nur, was erfolgreich geladen wurde).
+                inst->cancelled = true;
+                return inst;
             }
             else
             {

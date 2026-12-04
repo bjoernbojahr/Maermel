@@ -295,6 +295,15 @@ struct Drive
 // vor dem Maskieren nie negativ – "& kMask" auf negativen int-Werten setzt das Zweierkomplement voraus, das C++17 noch
 // nicht garantiert (erst C++20). Funktioniert hat es überall, so ist es aber auch formal sauber und kostet nichts;
 // das Ergebnis ist bitgleich.
+// Verhindert, dass der Compiler eine Funktion einbettet (MSVC und GCC/Clang schreiben das unterschiedlich)
+#ifndef MAERMEL_NOINLINE
+ #if defined (_MSC_VER)
+  #define MAERMEL_NOINLINE __declspec(noinline)
+ #else
+  #define MAERMEL_NOINLINE __attribute__ ((noinline))
+ #endif
+#endif
+
 class DriveStage
 {
 public:
@@ -309,6 +318,9 @@ public:
         active = false;
     }
 
+    // Drive aus (g <= 1): nur verzögern, damit die Laufzeit mit und ohne Drive gleich bleibt. Dieser kurze Weg
+    // ist klein genug, dass der Compiler ihn in die Stimmen-Schleife einbettet; der aufwendige Teil mit
+    // Überabtastung steht in processDriven und wird nur bei Drive an aufgerufen.
     float process (float in, float g, float makeupGain) noexcept
     {
         pos = (pos + 1) & kMask;
@@ -317,8 +329,28 @@ public:
         if (g <= 1.0f)
         {
             active = false;
-            return x[(pos + kSize - kDelay) & kMask];   // Drive aus: nur gleich verzögern
+            return x[(pos + kSize - kDelay) & kMask];
         }
+        return processDriven (g, makeupGain);
+    }
+
+private:
+    static constexpr int kPairs = 10;
+    static constexpr int kSize = 64, kMask = kSize - 1;
+
+    // Der weiteste Blick zurück ist 10 + (kPairs − 1) = 19 Samples (bzw. kDelay). Der Puffer muss größer sein,
+    // sonst würden sich alte und neue Werte überschneiden (seit 1.0.3 vom Compiler geprüft).
+    static_assert (10 + kPairs - 1 < kSize, "Ringpuffer zu klein fuer die Halbbandfilter");
+    static_assert (kDelay < kSize, "Ringpuffer zu klein fuer die Verzoegerung");
+    static_assert ((kSize & kMask) == 0, "kSize muss eine Zweierpotenz sein (wegen & kMask)");
+    static constexpr float kCoeffs[kPairs] = {
+        3.1670276539e-01f, -1.0041591320e-01f, 5.4444960931e-02f, -3.3293785157e-02f, 2.0909774399e-02f,
+        -1.2933442895e-02f, 7.6598010009e-03f, -4.2182400787e-03f, 2.0744360849e-03f, -9.3035647952e-04f };
+
+    // Drive an: 2-fache Überabtastung. Bewusst nicht eingebettet (MAERMEL_NOINLINE), sonst würde der Compiler
+    // diesen großen Teil wieder in process ziehen und der kurze Weg für „Drive aus“ wäre nicht mehr klein.
+    MAERMEL_NOINLINE float processDriven (float g, float makeupGain) noexcept
+    {
         if (! active)
         {
             prime();                                    // Verlauf aus dem bisherigen Signal vorbereiten
@@ -335,19 +367,6 @@ public:
             z += kCoeffs[k] * (odd[(pos + kSize - 10 - k) & kMask] + odd[(pos + kSize - 9 + k) & kMask]);
         return z;
     }
-
-private:
-    static constexpr int kPairs = 10;
-    static constexpr int kSize = 64, kMask = kSize - 1;
-
-    // Der weiteste Blick zurück ist 10 + (kPairs − 1) = 19 Samples (bzw. kDelay). Der Puffer muss größer sein,
-    // sonst würden sich alte und neue Werte überschneiden (seit 1.0.3 vom Compiler geprüft).
-    static_assert (10 + kPairs - 1 < kSize, "Ringpuffer zu klein fuer die Halbbandfilter");
-    static_assert (kDelay < kSize, "Ringpuffer zu klein fuer die Verzoegerung");
-    static_assert ((kSize & kMask) == 0, "kSize muss eine Zweierpotenz sein (wegen & kMask)");
-    static constexpr float kCoeffs[kPairs] = {
-        3.1670276539e-01f, -1.0041591320e-01f, 5.4444960931e-02f, -3.3293785157e-02f, 2.0909774399e-02f,
-        -1.2933442895e-02f, 7.6598010009e-03f, -4.2182400787e-03f, 2.0744360849e-03f, -9.3035647952e-04f };
 
     // Zwischenwert in der Mitte zwischen x[p−10] und x[p−9] (Halbbandinterpolation, Verstärkung 2 durch Nullen)
     float interpolate (int p) const noexcept

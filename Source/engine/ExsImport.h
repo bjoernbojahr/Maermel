@@ -20,6 +20,8 @@
 
 #include "Instrument.h"
 
+#include <atomic>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -37,6 +39,7 @@ struct ExsConversion
 
     int found = 0, missing = 0;
     std::vector<std::string> warnings;
+    bool cancelled = false;              // über das Abbruch-Flag abgebrochen (Ergebnis unbrauchbar)
 };
 
 // Wandelt eine EXS-Datei in SFZ-Text um. Die SFZ-Datei liegt neben der EXS-Datei.
@@ -44,7 +47,10 @@ struct ExsConversion
 //                         wenn sie darin liegen, sonst absolut).
 // samplesFolderName gesetzt: Samples werden in diesen Unterordner kopiert (Liste in 'copies');
 //                         gleichnamige Samples aus verschiedenen Ordnern bekommen "_2", "_3" ...
-ExsConversion convertExsToSfz (const std::string& exsPath, const std::string& samplesFolderName = {});
+// cancel: optionales Abbruch-Flag (siehe MemoryGuard). Die Samplesuche an drei Orten öffnet je Sample und Ort eine
+// Datei – auf Netzlaufwerken kann das dauern; bei gesetztem Flag endet sie sofort, Ergebnis mit cancelled = true.
+ExsConversion convertExsToSfz (const std::string& exsPath, const std::string& samplesFolderName = {},
+                               const std::atomic<bool>* cancel = nullptr);
 
 std::unique_ptr<Instrument> loadExsInstrument (const std::string& exsPath, const MemoryGuard& guard = {});
 
