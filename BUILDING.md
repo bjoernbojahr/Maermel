@@ -177,10 +177,91 @@ are found:
 | `exporttest` | "Export instrument…" (rewrite SFZ, collect samples) | `exporttest instrument.sfz targetfolder name` |
 | `sfzrender` | plays an SFZ file from an event list and writes a WAV file – to listen to the engine without a DAW | `sfzrender xfade/xfade-test.sfz xfade/ev-pedal.txt out.wav` |
 | `sfzinfo` | shows what Märmel reads from an SFZ file | `sfzinfo layer/layer-test.sfz` |
+| `ratechangetest` | Lo-Fi after a sample-rate change sounds exactly like a fresh start at the new rate | `ratechangetest layer/layer-test.sfz` |
 
 Each program prints its result at the end (in German), for example `Alle Prüfungen bestanden`
 ("all checks passed"), `0 Fehler` ("0 errors"), `0 Abweichung(en)` ("0 deviations") or – for `stucktest` –
 the number of sequences with hanging voices, which must be 0. The event-list format of `sfzrender` is described at the top of `tests/sfzrender.cpp`.
+
+### Sample loader tests (since 1.0.4)
+
+Since 1.0.4 the sample loader reads in blocks. To make sure it behaves exactly like before, the loader of
+1.0.3 is kept frozen in `tests/legacy/` and compared byte for byte with the current one. These programs
+create their own test files, so they are run from the project folder (not from `tests/`). Build each
+with one command line:
+
+    g++ -std=c++17 -O2 -Wall -Wextra tests/samplecorpus.cpp -o samplecorpus
+    g++ -std=c++17 -O2 -Wall -Wextra -ISource/engine -ISource tests/loadercompare.cpp tests/legacy/SampleFile103.cpp Source/engine/*.cpp Source/engine/exs/*.cpp -o loadercompare
+    g++ -std=c++17 -O1 -g -fsanitize=address,undefined -Wall -Wextra -ISource/engine -ISource tests/loaderfuzz.cpp tests/legacy/SampleFile103.cpp Source/engine/*.cpp Source/engine/exs/*.cpp -o loaderfuzz
+    g++ -std=c++17 -O2 -Wall -Wextra -ISource/engine -ISource tests/padded24test.cpp Source/engine/*.cpp Source/engine/exs/*.cpp -o padded24test
+    g++ -std=c++17 -O2 -Wall -Wextra -pthread -ISource/engine -ISource tests/canceltest.cpp Source/engine/*.cpp Source/engine/exs/*.cpp -o canceltest
+
+| Program | What it checks | Example (in the project folder) |
+| --- | --- | --- |
+| `samplecorpus` | creates WAV/AIFF test files: all bit depths and variants, loops, root keys, damaged files; `gross` adds three files of about 100 MB | `mkdir -p /tmp/korpus && ./samplecorpus /tmp/korpus gross` |
+| `loadercompare` | current loader against the frozen 1.0.3 loader; intended differences are listed in `tests/loadercheck.h` | `./loadercompare -q /tmp/korpus/*` |
+| `loaderfuzz` | changes the test files at random (fixed seed, repeatable) and compares both loaders; built with sanitizers it also finds memory errors | `./loaderfuzz 1 3000 /tmp/fuzz /tmp/korpus/*` |
+| `padded24test` | 24-bit samples in 4-byte containers: alignment is detected over the first 30 seconds | `mkdir -p /tmp/p24 && ./padded24test /tmp/p24` |
+| `canceltest` | loading stops quickly when the plugin is closed (cancel flag), memory is released | `./canceltest /tmp/korpus/gross_*.wav` |
+
+`headertest` also compares against the 1.0.3 behaviour; the small differences it accepts are explained in
+the file itself. To check for threading problems, `canceltest` can additionally be built with
+`-fsanitize=thread` instead of `-O2`.
+
+### Voice benchmark and cross-check renders (since 1.0.5)
+
+`tests/voicebench/` measures the voice loop of the engine in a repeatable way (no JUCE): 64 held notes over keys
+30–93 at 48 kHz in blocks of 256 samples. Only the time spent in `Synth::render` is measured, each case runs five
+times and the fastest run is printed, together with a checksum over all output values. Two source trees compute the
+same sound exactly when their checksums are equal. The test samples are created by `erzeugen.py` (plain Python, no
+extra packages); `messen.sh` does this automatically.
+
+    tests/voicebench/messen.sh ~/Maermel-1.0.4 6 > old.txt
+    tests/voicebench/messen.sh .               6 > new.txt
+    diff old.txt new.txt      # only the times may differ, never the checksums
+
+Checksums are only comparable between builds on the same machine with the same compiler. Linux and Mac results
+never match (different `pow`/`exp`, and Clang on ARM fuses multiply and add into FMA).
+
+Since 1.0.5 `renderVoice` has a fast path for the four interpolation points in the middle of a sample. In builds
+without `NDEBUG` a cross-check compares it with the slow path and stops with an assertion if they ever differ. The
+reference renders with `sfzrender` (built without `-DNDEBUG`) therefore run this check. `sustain.sfz` with
+`ev_sustain.txt` and `ev_glide.txt` covers what the other renders do not: `loop_sustain` with release in the middle
+of a note, sustain pedal, pitch bend, glide and a loop of only 8 frames (step longer than the loop):
+
+    g++ -std=c++17 -O2 -ISource/engine -ISource tests/sfzrender.cpp Source/engine/*.cpp Source/engine/exs/*.cpp -o sfzrender
+    cd tests/voicebench && python3 erzeugen.py
+    ../../sfzrender sustain.sfz ev_sustain.txt /tmp/sustain.wav 48000
+    ../../sfzrender sustain.sfz ev_glide.txt /tmp/glide.wav 48000
+
+Render the same files with the previous version and compare them byte for byte (`cmp`).
+
+### Check for float/double conversions
+
+The audio path computes in `float`; `double` is used on purpose only where precision matters (sample position,
+pitch, chorus delay, LFO phase). A hidden conversion inside a per-sample loop costs time on every sample. Before a
+release, and especially after taking over older code, compile the engine once with these warnings:
+
+    for f in Source/engine/*.cpp; do g++ -std=c++17 -O2 -Wdouble-promotion -Wfloat-conversion -ISource/engine -ISource -c "$f" -o /dev/null; done
+
+As of 1.0.4 this reports exactly 10 places, all outside the per-sample loops (once per note, per 16-sample block or
+when a control changes): `Synth.cpp` lines with the pitch in cents, glide steps and the Lo-Fi rate,
+`Filter::setCutoff` and two envelope coefficients in `Envelope.h`. A new warning inside `renderVoice`, a `process`
+function or another per-sample loop should be looked at before the release.
+
+Explicit casts hide the conversion from these warnings: `(float) std::pow (x, 2.0)` computes in `double` without
+a warning. Use only the `std::` math functions (no `<math.h>`, no `sqrtf`/`powf`) and look at casted math calls by
+hand when taking over older code.
+
+### Check for missing includes
+
+Every file includes the standard headers it uses itself, instead of relying on another header to bring them along
+(that can break with a different compiler, e.g. Xcode 13 or Visual Studio). Check with:
+
+    python3 tests/includecheck.py Source
+    python3 tests/includecheck.py tests
+
+No output means everything is fine. A `.cpp` may rely on its own header (`Foo.cpp` on `Foo.h`).
 
 Test data:
 
