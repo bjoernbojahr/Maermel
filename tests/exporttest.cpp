@@ -13,6 +13,8 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <string>
+#include <vector>
 namespace fs = std::filesystem;
 
 int main (int argc, char** argv)

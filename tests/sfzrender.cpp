@@ -49,7 +49,11 @@
 #include "../Source/engine/ExsImport.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <memory>
 #if defined (__SSE__) || defined (_M_X64)
  #include <xmmintrin.h>
 #endif

@@ -11,6 +11,7 @@
 #include "../Source/engine/ExsImport.h"
 
 #include <cstdio>
+#include <string>
 
 using namespace maermel;
 

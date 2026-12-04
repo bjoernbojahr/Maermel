@@ -13,6 +13,7 @@
 #include "../Source/engine/Synth.h"
 #include "../Source/engine/ExsImport.h"
 #include <cstdio>
+#include <memory>
 #include <vector>
 using namespace maermel;
 

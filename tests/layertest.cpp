@@ -10,8 +10,10 @@
 #include "../Source/engine/Synth.h"
 #undef private
 #include "../Source/engine/ExsImport.h"
+#include <cstdint>
 #include <cstdio>
 #include <map>
+#include <memory>
 #include <vector>
 using namespace maermel;
 

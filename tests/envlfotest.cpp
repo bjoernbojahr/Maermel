@@ -13,6 +13,7 @@
 
 #include "../Source/engine/Envelope.h"
 #include "../Source/engine/Lfo.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 using namespace maermel;

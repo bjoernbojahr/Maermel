@@ -11,6 +11,7 @@
 #undef private
 #include "../Source/engine/ExsImport.h"
 #include <cstdio>
+#include <memory>
 #include <vector>
 using namespace maermel;
 
