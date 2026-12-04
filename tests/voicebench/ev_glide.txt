@@ -1,0 +1,14 @@
+set mode mono
+set glide 0.3
+set release 0.3
+set bendrange 24
+0.00 note 36 100 0.45
+0.40 note 96 100 0.45
+0.80 note 48 100 0.45
+1.20 note 110 100 0.45
+1.60 note 60 100 0.45
+2.00 note 120 100 0.45
+2.40 note 30 100 0.45
+0.5 bend 16383
+1.5 bend 0
+2.2 bend 8192

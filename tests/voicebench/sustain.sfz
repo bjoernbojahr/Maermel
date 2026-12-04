@@ -1,0 +1,4 @@
+// Gegenprobe-Renders: loop_sustain mit Loslassen und Pedal, Pitch Bend, Glide (mono) und ein Loop von nur 8 Frames,
+// damit der Schritt bei hohen Tönen länger ist als der Loop. Mit sfzrender ohne -DNDEBUG rendern (Gegenprobe aktiv).
+<region> sample=stereo16.wav lokey=0 hikey=79 pitch_keycenter=60 loop_mode=loop_sustain loop_start=1000 loop_end=1216
+<region> sample=mono24.wav lokey=80 hikey=127 pitch_keycenter=60 loop_mode=loop_sustain loop_start=2000 loop_end=2007
