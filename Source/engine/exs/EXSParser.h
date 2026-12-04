@@ -17,6 +17,7 @@
 
 #include "EXSInstrument.h"
 #include <cstddef>
+#include <cstdint>
 #include <string>
 
 namespace exs
