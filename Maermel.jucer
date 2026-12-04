@@ -2,12 +2,12 @@
 
 <JUCERPROJECT id="nT29YE" name="Maermel" projectType="audioplug" useAppConfig="0"
               addUsingNamespaceToJuceHeader="0" jucerFormatVersion="1" companyName="Bjoern Bojahr"
-              companyWebsite="www.bjoernbojahr.de" companyEmail="info@bjoernbojahr.de"
+              companyWebsite="www.bjoernbojahr.de" companyEmail="info@bjoernbojahr.de" companyCopyright="Copyright 2026 Bjoern Bojahr"
               pluginCharacteristicsValue="pluginIsSynth,pluginWantsMidiIn"
               pluginName="Maermel" pluginDesc="SFZ Player" pluginVST3Category="Sampler"
               pluginCode="Bjsp" pluginManufacturerCode="BJBO" pluginManufacturer="Bjoern Bojahr"
               aaxIdentifier="de.bjoernbojahr.Maermel" bundleIdentifier="de.bjoernbojahr.Maermel"
-              cppLanguageStandard="17" version="1.0.3" pluginFormats="buildVST3,buildAU,buildStandalone,buildLV2"
+              cppLanguageStandard="17" version="1.0.5" pluginFormats="buildVST3,buildAU,buildStandalone,buildLV2"
               lv2Uri="https://www.bjoernbojahr.de/plugins/maermel">
   <MAINGROUP id="yYA7hr" name="Maermel">
     <GROUP id="{EBA303C1-BADA-88B4-4218-9EBC00B43BBB}" name="Resources">
