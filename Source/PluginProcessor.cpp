@@ -19,8 +19,18 @@
 #include "ExternalLaunch.h"
 #include "AboutPanel.h"   // Build-Angaben für das Logfile (wie in der About-Box)
 
+#include <algorithm>
 #include <cmath>
+#include <cstring>      // std::memcmp für den Byte-Vergleich beim Export (kein Text)
+#include <exception>
+#include <fstream>
+#include <functional>
+#include <new>
 #include <set>
+#include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace
 {
@@ -470,19 +480,21 @@ std::atomic<float>* MaermelAudioProcessor::rawParameter (const juce::String& id)
 
 MaermelAudioProcessor::~MaermelAudioProcessor()
 {
-    // BEKANNTE SCHWACHSTELLE (gesehen in der Prüfung zu 1.0.3, Behebung geplant – Konzept, To-Do „Abbruch-Flag
-    // für Lader und Export“):
-    // stopThread wartet höchstens die angegebene Zeit und beendet den Thread danach GEWALTSAM. Das ist undefiniertes
-    // Verhalten und kann den Host abstürzen lassen. Normalerweise kommt es nicht so weit, aber:
-    //  - Der Lader fragt threadShouldExit() während des eigentlichen Ladens (loadAnyInstrument, Samples einlesen)
-    //    nicht ab. Wird das Projekt geschlossen, während ein großes Instrument von einer langsamen Platte oder
-    //    einem Netzlaufwerk lädt, können die 5 s überschritten werden.
-    //  - Der Export prüft threadShouldExit() nur zwischen zwei Samples; copyFileTo einer sehr großen Datei lässt
-    //    sich nicht unterbrechen.
-    // Geplante Lösung: ein Abbruch-Flag bis in loadAnyInstrument bzw. MemoryGuard durchreichen und zwischen den
-    // Samples prüfen; beim Export große Dateien in Blöcken kopieren und dazwischen prüfen.
+    // stopThread wartet höchstens die angegebene Zeit und beendet den Thread danach GEWALTSAM – das ist undefiniertes
+    // Verhalten und kann den Host abstürzen lassen. Bis 1.0.3 konnte das passieren, wenn ein großes Instrument von
+    // einer langsamen Platte lud oder der Export eine große Datei kopierte. Seit 1.0.4 brechen beide über das
+    // Abbruch-Flag ab: der Lader spätestens nach einem Block (1 MB) bzw. vor der nächsten Datei, der Export nach
+    // einem Kopierblock. Die Wartezeiten bleiben als Sicherheitsnetz, werden aber praktisch nicht mehr erreicht.
+    shuttingDown = true;
+    abortCurrentLoad = true;             // laufendes Laden sofort beenden
+    // Beide Threads ZUERST benachrichtigen, damit sie gleichzeitig aufhören (stopThread sendet das Signal und
+    // notify() zwar selbst, aber nacheinander: erst nach dem Ende des Exports bekäme sonst der Lader Bescheid)
     if (exportJob != nullptr)
-        exportJob->stopThread (10000);   // laufenden Export beenden (prüft threadShouldExit zwischen den Samples)
+        exportJob->signalThreadShouldExit();
+    loader.signalThreadShouldExit();
+    loader.notify();                     // falls er gerade auf eine Anforderung wartet
+    if (exportJob != nullptr)
+        exportJob->stopThread (10000);
     loader.stopThread (5000);
     stopTimer();
     cancelPendingUpdate();               // keine Übergabe mehr nach dem Abbau (handleAsyncUpdate)
@@ -494,8 +506,27 @@ void MaermelAudioProcessor::InstrumentLoader::request (const juce::File& file)
 {
     {
         const juce::ScopedLock sl (requestLock);
-        requested = file;
+        requested = LoadRequest();
+        requested.kind = LoadRequest::Kind::File;
+        requested.file = file;
         pending = true;
+        owner.abortCurrentLoad = true;   // laufendes Laden darf aufhören – sein Ergebnis würde ohnehin verworfen
+    }
+    // Jeder Datei-Auftrag (gewähltes Instrument, Preset, Pfeiltasten, Live-Edit, Entladen) ersetzt eine noch laufende
+    // Projekt-Suche: Ab jetzt soll getStateInformation nicht mehr den gesuchten Pfad speichern
+    owner.forgetPendingProject (0);
+    notify();
+}
+
+void MaermelAudioProcessor::InstrumentLoader::requestProject (const ProjectInstrument& wanted)
+{
+    {
+        const juce::ScopedLock sl (requestLock);
+        requested = LoadRequest();
+        requested.kind = LoadRequest::Kind::Project;
+        requested.project = wanted;
+        pending = true;
+        owner.abortCurrentLoad = true;   // wie bei request
     }
     notify();
 }
@@ -513,16 +544,40 @@ void MaermelAudioProcessor::InstrumentLoader::run()
         wait (-1);
         while (! threadShouldExit())
         {
-            juce::File file;
+            LoadRequest job;
             {
                 const juce::ScopedLock sl (requestLock);
                 if (! pending)
                     break;
-                file = requested;
+                job = requested;
                 pending = false;
+                // Der neue Auftrag beginnt nicht abgebrochen (außer beim Beenden). Unter requestLock wie das Setzen:
+                // Ein Auftrag, der genau jetzt eintrifft, setzt das Flag erst danach wieder.
+                owner.abortCurrentLoad = owner.shuttingDown.load();
             }
-            owner.loadInstrumentNow (file);
-            owner.loadFinished (file);       // warten Einstellungen auf dieses Instrument: Message-Thread anstoßen
+            // Sicherheitsnetz (seit 1.0.4): Eine Ausnahme im Lade-Thread (z. B. kein Speicher mehr bei der Suche über eine
+            // große Library) würde sonst den ganzen Host beenden. loadAnyInstrument hat in loadInstrumentNow ein
+            // eigenes Netz; dieses hier fängt den Rest (Suche, Fingerabdrücke, Texte).
+            try
+            {
+                if (job.kind == LoadRequest::Kind::Project)
+                {
+                    owner.loadProjectInstrumentNow (job.project);   // beim Projekt-Laden wird nichts aufgeschoben
+                }
+                else
+                {
+                    owner.loadInstrumentNow (job.file);
+                    owner.loadFinished (job.file);  // warten Einstellungen auf dieses Instrument: Message-Thread anstoßen
+                }
+            }
+            catch (const std::exception& e)
+            {
+                owner.loaderFailed (job.kind == LoadRequest::Kind::Project, job.project, job.file, e.what());
+            }
+            catch (...)
+            {
+                owner.loaderFailed (job.kind == LoadRequest::Kind::Project, job.project, job.file, "unknown error");
+            }
         }
     }
 }
@@ -1338,6 +1393,10 @@ void MaermelAudioProcessor::timerCallback()
     if (const int steps = pendingSteps.exchange (0))
         stepInstrument (steps);
 
+    // Name des im Lade-Thread gefundenen Projekt-Instruments an die DAW melden (seit 1.0.4, siehe hostNameChanged)
+    if (hostNameChanged.exchange (false))
+        updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withProgramChanged (true));
+
     syncSwitchSettings();   // Änderungen aus dem Einstellungsdialog (auch anderer Instanzen)
     checkLiveEdit();        // Live-Edit: geänderte SFZ-Datei neu laden
 
@@ -1679,12 +1738,26 @@ public:
     {
         auto utf8 = [] (const std::string& t) { return juce::String::fromUTF8 (t.c_str(), (int) t.size()); };
 
+        // Ziel darf nicht die Quelle sein (seit 1.0.4). Der Speichern-Dialog schlägt „<Library>/<Name>.sfz“ vor – liegt
+        // das Instrument direkt im Library-Ordner, ist das genau die Quelle, und „Überschreiben?“ ist schnell bestätigt.
+        // Der Export würde dann das Original durch die umgeschriebene Fassung ersetzen.
+        if (target == source)
+        {
+            finish (false, "Export target is the current instrument - choose another name or folder");
+            return;
+        }
+
         // 1. SFZ-Text holen (EXS: im Speicher umgewandelt, Sample-Pfade zeigen auf die Originale)
         std::string text;
         if (source.hasFileExtension ("exs"))
         {
             const auto conversion = maermel::convertExsToSfz (
-                source.getFullPathName().replaceCharacter ('\\', '/').toStdString(), std::string());
+                source.getFullPathName().replaceCharacter ('\\', '/').toStdString(), std::string(), &owner.shuttingDown);
+            if (conversion.cancelled)
+            {
+                finish (false, "Export cancelled - nothing kept");
+                return;
+            }
             if (! conversion.ok)
             {
                 finish (false, "Cannot read EXS: " + utf8 (conversion.error));
@@ -1694,7 +1767,19 @@ public:
         }
         else
         {
-            text = source.loadFileAsString().toStdString();
+            // Roh lesen wie die Engine (seit 1.0.4; vorher über juce::String): So bleiben alle Bytes unverändert,
+            // auch Kommentare oder Namen aus älteren Programmen in Latin-1/MacRoman, die kein gültiges UTF-8 sind.
+            // Export und Laden sehen damit genau denselben Text.
+            std::ifstream in;
+            maermel::openForReading (in, source.getFullPathName().replaceCharacter ('\\', '/').toStdString());
+            if (! in)
+            {
+                finish (false, "Cannot read " + source.getFileName());
+                return;
+            }
+            std::stringstream buffer;
+            buffer << in.rdbuf();
+            text = buffer.str();
         }
         const std::string directory = source.getParentDirectory().getFullPathName().replaceCharacter ('\\', '/').toStdString() + "/";
         const auto plan = maermel::planSfzExport (text, directory);
@@ -1708,11 +1793,24 @@ public:
         //    eindeutige Namen („C4 (2).wav“)
         const juce::String folderName = target.getFileNameWithoutExtension() + " Samples";
         const juce::File folder = target.getSiblingFile (folderName);
+        // Ob DIESER Export den Ordner anlegt, vorher feststellen: createDirectory() meldet auch bei einem schon
+        // vorhandenen Ordner Erfolg und verrät es nicht
+        const bool folderExisted = folder.isDirectory();
         if (! plan.samples.empty() && ! folder.createDirectory())
         {
             finish (false, "Could not create folder: " + folderName);
             return;
         }
+
+        // Aufräumen bei Abbruch, Fehler oder Ausnahme bis zum Schreiben der SFZ (siehe ExportCleanup). Danach nicht mehr:
+        // Die SFZ funktioniert mit den kopierten Samples auch ohne .sfzp.
+        ExportCleanup cleanup (folder, folderExisted);
+        auto failAndCleanUp = [&] (const juce::String& message)
+        {
+            const bool allRemoved = cleanup.removeNow();
+            finish (false, message + (allRemoved ? juce::String (" - nothing kept")
+                                                 : juce::String (" - some copied files could not be removed")));
+        };
 
         owner.exportTotal = (int) plan.samples.size();
         owner.exportDone = 0;
@@ -1722,13 +1820,13 @@ public:
         {
             if (threadShouldExit())
             {
-                finish (false, "Export cancelled");
+                failAndCleanUp ("Export cancelled");
                 return;
             }
             const juce::File from = existingFile (sample.source);   // auch bei abweichender Groß/klein-Schreibung
             if (! from.existsAsFile())
             {
-                finish (false, "Sample not found: " + from.getFullPathName());
+                failAndCleanUp ("Sample not found: " + from.getFullPathName());
                 return;
             }
 
@@ -1741,16 +1839,30 @@ public:
                 const juce::File to = folder.getChildFile (name);
                 if (! to.exists())
                 {
-                    // Nicht unterbrechbar (siehe Destruktor, „bekannte Schwachstelle“): große Dateien später in
-                    // Blöcken kopieren und dazwischen threadShouldExit() prüfen.
-                    if (! from.copyFileTo (to))
+                    // Vorhandene Dateien werden nie überschrieben: kopiert wird nur, wenn das Ziel noch nicht existiert
+                    const CopyResult copied = copyInBlocks (from, to);
+                    if (copied == CopyResult::cancelled)
                     {
-                        finish (false, "Could not copy: " + name);
+                        failAndCleanUp ("Export cancelled");
                         return;
                     }
+                    if (copied == CopyResult::failed)
+                    {
+                        failAndCleanUp ("Could not copy: " + name);
+                        return;
+                    }
+                    cleanup.add (to);
                     break;
                 }
-                if (to == from || to.hasIdenticalContentTo (from))
+                if (to == from)
+                    break;                                 // dieselbe Datei: wiederverwenden
+                const CompareResult same = sameContent (to, from);
+                if (same == CompareResult::cancelled)
+                {
+                    failAndCleanUp ("Export cancelled");
+                    return;
+                }
+                if (same == CompareResult::same)
                     break;                                 // schon vorhanden und gleich: wiederverwenden
             }
             taken.insert (name.toLowerCase());
@@ -1762,14 +1874,19 @@ public:
         const juce::String sfzText = utf8 (maermel::fillExportText (plan, folderName.toStdString(), finalNames));
         if (! target.replaceWithText (sfzText, false, false, "\n"))
         {
-            finish (false, "Could not write " + target.getFileName());
+            // replaceWithText schreibt erst in eine temporäre Datei: Eine vorhandene SFZ bleibt bei einem Fehler erhalten
+            failAndCleanUp ("Could not write " + target.getFileName());
             return;
         }
+        cleanup.commit();                                  // ab hier ist der Export brauchbar – nichts mehr löschen
         presetXml->setAttribute ("instrument", target.getFileName());
         presetXml->setAttribute ("instrumentPath", pathWithoutUserName (target));   // ohne Benutzernamen
         if (! presetXml->writeTo (target.withFileExtension ("sfzp")))
         {
-            finish (false, "Could not write " + target.withFileExtension ("sfzp").getFileName());
+            // SFZ und Samples bleiben: Sie funktionieren auch ohne Preset (nur die Einstellungen fehlen). Die SFZ wieder
+            // zu löschen, wäre riskanter – sie könnte eine vom Anwender zum Überschreiben freigegebene Datei sein.
+            finish (false, "Exported, but the preset could not be written: "
+                           + target.withFileExtension ("sfzp").getFileName());
             return;
         }
 
@@ -1777,6 +1894,138 @@ public:
     }
 
 private:
+    static constexpr int kCopyBlockBytes = 1 << 20;      // 1 MB je Kopier- bzw. Vergleichsschritt
+
+    // Räumt einen nicht abgeschlossenen Export auf: bei Abbruch, Fehler ODER Ausnahme – außer commit() wurde
+    // aufgerufen. Der Destruktor deckt Ausnahmen ab (run() fängt sie erst nach dem Abbau von runExport), so gibt es
+    // nur eine Stelle und kein vergessener Aufruf ist möglich.
+    // Gelöscht werden nur die in DIESEM Lauf neu kopierten Dateien und der Ordner nur, wenn ihn dieser Export angelegt
+    // hat und er leer ist (folder.deleteFile() löscht keinen vollen Ordner). Nie deleteRecursively.
+    // Schlägt ein Löschen fehl (z. B. Netzlaufwerk nicht mehr erreichbar), wird nicht weiter versucht: Jeder weitere
+    // Versuch könnte wieder bis zum Zeitlimit des Systems hängen – beim Beenden länger, als der Host wartet.
+    class ExportCleanup
+    {
+    public:
+        ExportCleanup (const juce::File& samplesFolder, bool folderExistedBefore)
+            : folder (samplesFolder), keepFolder (folderExistedBefore) {}
+        ~ExportCleanup()
+        {
+            removeNow();
+        }
+        void add (const juce::File& f)  { createdFiles.push_back (f); }
+        void commit() noexcept          { done = true; }
+
+        // Gibt zurück, ob alles entfernt werden konnte (true auch, wenn nichts zu tun war)
+        bool removeNow()
+        {
+            if (done)
+                return allRemoved;
+            done = true;
+            for (const auto& f : createdFiles)
+            {
+                if (f.exists() && ! f.deleteFile())
+                {
+                    allRemoved = false;
+                    return false;                  // nicht weiter versuchen, siehe oben
+                }
+            }
+            if (! keepFolder && folder.isDirectory())
+                folder.deleteFile();               // nur ein LEERER Ordner; bleibt er, ist er nicht leer – kein Fehler
+            return true;
+        }
+
+    private:
+        juce::File folder;
+        bool keepFolder;
+        bool done = false;
+        bool allRemoved = true;
+        std::vector<juce::File> createdFiles;
+    };
+
+    enum class CopyResult { ok, failed, cancelled };
+    enum class CompareResult { same, different, cancelled };
+
+    // Kopiert in Blöcken und prüft dazwischen threadShouldExit() (seit 1.0.4; juce::File::copyFileTo ließ sich nicht
+    // unterbrechen). Bei Abbruch oder Fehler wird die halbe Zieldatei gelöscht, damit kein unvollständiges Sample
+    // liegen bleibt. Voraussetzung: 'to' existiert noch nicht (prüft der Aufrufer).
+    CopyResult copyInBlocks (const juce::File& from, const juce::File& to)
+    {
+        juce::FileInputStream in (from);
+        if (! in.openedOk())
+            return CopyResult::failed;
+        std::unique_ptr<juce::FileOutputStream> out (to.createOutputStream());
+        if (out == nullptr || ! out->openedOk())
+            return CopyResult::failed;
+        // Achtung: createOutputStream hängt an eine VORHANDENE Datei an, statt sie zu überschreiben. Ist die Datei
+        // inzwischen doch entstanden (Position nicht 0): nicht anhängen und nichts löschen – sie gehört nicht uns.
+        if (out->getPosition() != 0)
+            return CopyResult::failed;
+
+        juce::HeapBlock<char> buffer ((size_t) kCopyBlockBytes);
+        CopyResult result = CopyResult::ok;
+        while (! in.isExhausted())
+        {
+            if (threadShouldExit())
+            {
+                result = CopyResult::cancelled;            // Abbruch beim Beenden
+                break;
+            }
+            const int got = in.read (buffer, kCopyBlockBytes);
+            if (got < 0)
+            {
+                result = CopyResult::failed;               // Lesefehler
+                break;
+            }
+            if (got == 0)
+                break;                                     // Dateiende erreicht
+            if (! out->write (buffer, (size_t) got))
+            {
+                result = CopyResult::failed;               // Schreibfehler
+                break;
+            }
+        }
+        // Schreibfehler (z. B. volle Platte) meldet FileOutputStream oft erst beim Leeren des Puffers. Ohne diese
+        // Prüfung gälte eine abgeschnittene Datei als erfolgreich kopiert.
+        if (result == CopyResult::ok)
+        {
+            out->flush();
+            if (! out->getStatus().wasOk())
+                result = CopyResult::failed;
+        }
+        out.reset();                                       // schließen
+        if (result != CopyResult::ok)
+            to.deleteFile();                               // nur die eben angelegte, halbe Datei
+        else
+            to.setLastModificationTime (from.getLastModificationTime());   // wie copyFileTo: Änderungsdatum mitnehmen
+        return result;
+    }
+
+    // Inhaltsvergleich in Blöcken mit Abbruch-Prüfung (ersetzt hasIdenticalContentTo, das beide Dateien am Stück
+    // liest). Verschiedene Größen: sofort verschieden. Beim erneuten Export desselben Instruments sind aber alle
+    // Samples gleich groß – genau dort dauerte der alte Vergleich lange und war nicht unterbrechbar.
+    CompareResult sameContent (const juce::File& a, const juce::File& b)
+    {
+        if (a.getSize() != b.getSize())
+            return CompareResult::different;
+        juce::FileInputStream inA (a), inB (b);
+        if (! inA.openedOk() || ! inB.openedOk())
+            return CompareResult::different;
+        juce::HeapBlock<char> bufferA ((size_t) kCopyBlockBytes), bufferB ((size_t) kCopyBlockBytes);
+        for (;;)
+        {
+            if (threadShouldExit())
+                return CompareResult::cancelled;
+            const int gotA = inA.read (bufferA, kCopyBlockBytes);
+            const int gotB = inB.read (bufferB, kCopyBlockBytes);
+            if (gotA != gotB || gotA < 0)
+                return CompareResult::different;           // verschieden lang gelesen oder Lesefehler
+            if (gotA == 0)
+                return CompareResult::same;                // beide zu Ende, alles gleich
+            if (std::memcmp (bufferA, bufferB, (size_t) gotA) != 0)
+                return CompareResult::different;
+        }
+    }
+
     void finish (bool ok, const juce::String& message)
     {
         {
@@ -1875,6 +2124,7 @@ void MaermelAudioProcessor::loadInstrumentFile (const juce::File& requestedFile,
         unresolvedPath.clear();                    // ein geladenes Instrument ersetzt ein nicht gefundenes
         unresolvedRelPath.clear();
         unresolvedFingerprint.clear();
+        pendingProject = ProjectInstrument();      // selbst gewählt: eine laufende Projekt-Suche zählt nicht mehr
     }
     juce::File file = requestedFile;
     juce::String note;   // Hinweis für die Info-Zeile
@@ -1942,11 +2192,7 @@ void MaermelAudioProcessor::unloadInstrument()
     bool wasLoaded = false;
     {
         const juce::ScopedLock sl (infoLock);
-        wasLoaded = (currentFile != juce::File());
-        currentFile = juce::File();
-        instrumentName = "No Instrument";   // wie in einem frischen Projekt (bis 25.11.2026 leer – Display ohne Text)
-        presetNote.clear();
-        currentAlert.clear();               // die Warnung des alten Instruments gilt nicht mehr
+        wasLoaded = clearInstrumentInfoLocked();
     }
     if (! wasLoaded)
         return;   // nichts geladen (frisches Projekt): wie bisher nichts tun
@@ -1954,6 +2200,27 @@ void MaermelAudioProcessor::unloadInstrument()
     notifyHostAboutName();
     liveReloadPending = false;
     loader.request (juce::File());   // leere Datei = entladen (loadInstrumentNow)
+}
+
+bool MaermelAudioProcessor::clearInstrumentInfoLocked()
+{
+    // Gemeinsam für unloadInstrument (Message-Thread) und markInstrumentNotFound (Lade-Thread). Gibt zurück, ob vorher
+    // ein Instrument eingetragen war – nur dann muss tatsächlich entladen werden.
+    const bool wasLoaded = (currentFile != juce::File());
+    currentFile = juce::File();
+    instrumentName = "No Instrument";   // wie in einem frischen Projekt (bis 25.11.2026 leer – Display ohne Text)
+    presetNote.clear();
+    currentAlert.clear();               // die Warnung des alten Instruments gilt nicht mehr
+    return wasLoaded;
+}
+
+void MaermelAudioProcessor::forgetPendingProject (int id)
+{
+    // id 0: jede offene Suche vergessen (ein neuerer Datei-Auftrag). Sonst nur die eigene: Hat inzwischen ein
+    // zweites setStateInformation eine neue Suche eingestellt, darf die alte deren Eintrag nicht löschen.
+    const juce::ScopedLock sl (infoLock);
+    if (id == 0 || pendingProject.id == id)
+        pendingProject = ProjectInstrument();
 }
 
 void MaermelAudioProcessor::notifyHostAboutName()
@@ -1981,6 +2248,7 @@ void MaermelAudioProcessor::loadInstrumentNow (const juce::File& file)
         currentMissingSamples = 0;
         lastInstrument.reset();
         lastInstrumentBytes = 0;
+        handedOverFile = juce::File();
         handOverInstrument (std::make_shared<const maermel::Instrument>());
         ++instrumentVersion;
         return;
@@ -2000,11 +2268,11 @@ void MaermelAudioProcessor::loadInstrumentNow (const juce::File& file)
     guard.budgetBytes = budget;
     guard.currentBytes = lastInstrumentBytes;
     guard.releaseCurrent = [this] { releaseInstrumentBeforeLoading(); };
+    guard.cancel = &abortCurrentLoad;    // beim Beenden oder bei einem neueren Auftrag abbrechen (seit 1.0.4)
 
     std::unique_ptr<maermel::Instrument> loaded;
     try
     {
-        // Nicht abbrechbar (siehe Destruktor, „bekannte Schwachstelle“): Abbruch-Flag ist für eine spätere Version geplant
         loaded = maermel::loadAnyInstrument (path, guard);   // .sfz oder .exs
     }
     catch (const std::bad_alloc&)
@@ -2024,6 +2292,11 @@ void MaermelAudioProcessor::loadInstrumentNow (const juce::File& file)
         loaded->sfzPath = path;
         loaded->warnings.push_back (std::string ("Instrument could not be loaded: ") + e.what());
     }
+    // Abgebrochen (Plugin wird beendet oder ein neuerer Auftrag wartet): unvollständig – still verwerfen, keine
+    // Meldungen, kein Logfile, nichts übergeben. Bereits geladene Samples werden mit dem Instrument freigegeben; der
+    // neuere Auftrag stellt Name und Anzeige selbst ein.
+    if (loaded->cancelled)
+        return;
     if (loaded->notEnoughMemory)
         loaded->warnings.push_back ("This computer has " + std::to_string (ramBytes / (1024u * 1024u))
                                     + " MB of memory; Maermel uses at most half of it for one instrument.");
@@ -2132,6 +2405,7 @@ void MaermelAudioProcessor::loadInstrumentNow (const juce::File& file)
     // Laden dann mit diesem (bereits freigegebenen) statt mit dem tatsächlich spielenden.
     lastInstrument = instrument;
     lastInstrumentBytes = instrument->sampleMemoryBytes;
+    handedOverFile = file;
 
     // Warten Einstellungen auf genau dieses Instrument (Instrumentwechsel mit Preset/Standardwerten), übergibt es
     // der Message-Thread zusammen mit ihnen (loadFinished → handleAsyncUpdate). Sonst sofort wie bisher.
@@ -2225,7 +2499,8 @@ void MaermelAudioProcessor::releaseInstrumentBeforeLoading()
         pendingInstrument = std::make_shared<const maermel::Instrument>();
     }
     notYetPlayed.reset();
-    for (int i = 0; i < 60 && ! lastInstrument.expired() && ! loader.threadShouldExit(); ++i)
+    handedOverFile = juce::File();
+    for (int i = 0; i < 60 && ! lastInstrument.expired() && ! loader.threadShouldExit() && ! abortCurrentLoad.load(); ++i)
         juce::Thread::sleep (50);
     lastInstrument.reset();
     lastInstrumentBytes = 0;
@@ -2252,7 +2527,14 @@ void MaermelAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
     const juce::String relPath = libraryRelativePath (file);   // außerhalb von infoLock (Library hat eigene Sperre)
     {
         const juce::ScopedLock sl (infoLock);
-        if (file == juce::File() && unresolvedPath.isNotEmpty())
+        if (pendingProject.id != 0)
+        {
+            // Suche läuft noch (seit 1.0.4): den gesuchten Pfad speichern, nicht „kein Instrument“ bzw. das alte
+            state.setProperty ("sfzPath", pendingProject.path, nullptr);
+            state.setProperty ("libraryRelPath", pendingProject.relPath, nullptr);
+            state.setProperty ("sampleFingerprint", pendingProject.fingerprint, nullptr);
+        }
+        else if (file == juce::File() && unresolvedPath.isNotEmpty())
         {
             // Instrument wurde auf diesem Rechner nicht gefunden: Angaben unverändert zurückschreiben
             state.setProperty ("sfzPath", unresolvedPath, nullptr);
@@ -2318,73 +2600,198 @@ void MaermelAudioProcessor::setStateInformation (const void* data, int sizeInByt
 
     if (path.isNotEmpty())
     {
-        // Gespeicherter Pfad, sonst Pfad relativ zur Library, sonst Suche in der Library (siehe locateInstrument)
-        const juce::String relPath = state.getProperty ("libraryRelPath").toString();
-        const juce::String fingerprint = state.getProperty ("sampleFingerprint").toString();
-        juce::String report;
-        const juce::File file = locateInstrument (path, relPath, fingerprint, report);
-        if (file != juce::File())
+        // Gespeicherter Pfad, sonst Pfad relativ zur Library, sonst Suche in der Library (siehe locateInstrument).
+        // Seit 1.0.4 sucht der Lade-Thread: Die Suche über eine große Library auf einer langsamen Platte ließ sonst
+        // die DAW beim Öffnen des Projekts hängen. Hier wird nur der Auftrag eingestellt; bis die Suche fertig ist,
+        // spielt ggf. noch das bisherige Instrument (mit den schon gesetzten Projektwerten).
+        //
+        // Normalfall (gespeicherter Pfad oder Pfad in der Library stimmt): je eine Dateiprüfung, deshalb gleich hier –
+        // Name, Display und DAW-Anzeige stimmen dann sofort wie in 1.0.3, der Lade-Thread lädt nur noch.
+        //
+        // Klang: Die Projektwerte sind oben schon übernommen (replaceState). Bringt das Projekt ein ANDERES Instrument
+        // als das gerade spielende, macht der Lade-Thread es zuerst stumm (loadProjectInstrumentNow) – das alte
+        // Instrument darf nie mit den neuen Werten spielen (vgl. die Sprünge, die 1.0.3 behoben hat).
+        ProjectInstrument wanted;
+        wanted.path = path;
+        wanted.relPath = state.getProperty ("libraryRelPath").toString();
+        wanted.fingerprint = state.getProperty ("sampleFingerprint").toString();
+        wanted.quickFile = quickLocate (wanted.path, wanted.relPath, wanted.quickReport);
         {
-            // Ruhig bleiben, wenn das Instrument im gleichnamigen Ordner gefunden wurde (z. B. auf beiden Rechnern
-            // in „01 Pianos“) – der Normalfall auf einem zweiten Rechner mit anderem Library-Pfad (seit 19.10.2026).
-            // Dann nur ins Logfile; ein Hinweis in „Loading notes“ nur bei einem ganz anderen Ordner.
-            auto folderKey = [] (const juce::String& name)
-            {
-                return juce::String (maermel::unicode::composed (name.toLowerCase().toStdString()));
-            };
-            const juce::String savedParent = path.replaceCharacter ('\\', '/').upToLastOccurrenceOf ("/", false, false)
-                                                 .fromLastOccurrenceOf ("/", false, false);
-            const bool sameFolderName = savedParent.isNotEmpty()
-                                        && folderKey (savedParent) == folderKey (file.getParentDirectory().getFileName());
-            if (report.isNotEmpty() && sameFolderName)
-            {
-                ErrorLog::write (library->getSettings(), logErrorsActive.load(), logHeader(),
-                                 file.getFileNameWithoutExtension(), report);
-                report.clear();
-            }
-            {
-                const juce::ScopedLock sl (infoLock);
-                locateNote = report;                     // leer, wenn der gespeicherte Pfad stimmte oder der Ordner gleich heißt
-                locateNoteFile = file;
-            }
-            loadInstrumentFile (file, false);   // Einstellungen kommen aus dem DAW-Projekt, nicht aus dem Preset
+            const juce::ScopedLock sl (infoLock);
+            wanted.id = ++projectRequestCounter;
+            pendingProject = wanted;                 // für getStateInformation, solange gesucht bzw. geladen wird
+            instrumentInfo = "Searching for instrument ...";
         }
-        else
-        {
-            const juce::String name = path.replaceCharacter ('\\', '/').fromLastOccurrenceOf ("/", false, false)
-                                          .upToLastOccurrenceOf (".", false, false);
-            juce::String notes = "Instrument not found: " + name + "\nSaved path: " + path;
-            if (relPath.isNotEmpty())
-                notes << "\nPath in the library: " << relPath;
-            notes << "\n\n" << report;
-            // Spielte in dieser Instanz noch ein anderes Instrument (Projekt in laufende Instanz geladen), wird es
-            // entladen – Stille statt des alten Klangs, und beim Speichern bleibt der gesuchte Pfad erhalten (1.0.3)
-            unloadInstrument();
-            {
-                const juce::ScopedLock sl (infoLock);
-                unresolvedPath = path;                   // beim Speichern des Projekts unverändert zurückschreiben
-                unresolvedRelPath = relPath;
-                unresolvedFingerprint = fingerprint;
-                loadingNotes = notes;
-                loadingNotesInstrument = name;
-                instrumentInfo = "Instrument not found: " + name;
-                currentAlert = "INSTRUMENT NOT FOUND !!";
-            }
-            ErrorLog::write (library->getSettings(), logErrorsActive.load(), logHeader(), name, notes);
-            ++missingInstrumentAlert;                    // rote Meldung „INSTRUMENT NOT FOUND !!“
-            ++instrumentVersion;
-        }
+        if (wanted.quickFile != juce::File())
+            prepareProjectInstrument (wanted.quickFile, wanted, wanted.quickReport);   // Name sofort eintragen
+        ++instrumentVersion;                         // Display: Name bzw. „SEARCHING ...“
+        loader.requestProject (wanted);
     }
     else
     {
         // Projekt ohne Instrument (gespeichert, als keins geladen war): ebenfalls kein Instrument (seit 1.0.3).
         // Bis 1.0.2 spielte ein zuvor geladenes einfach weiter und wurde beim nächsten Speichern mitgeschrieben.
+        // unloadInstrument stellt einen Datei-Auftrag ein und beendet damit auch eine noch laufende Suche.
+        forgetPendingProject (0);
         unloadInstrument();
         const juce::ScopedLock sl (infoLock);
         unresolvedPath.clear();
         unresolvedRelPath.clear();
         unresolvedFingerprint.clear();
     }
+}
+
+// --- Projekt-Instrument im Lade-Thread suchen (seit 1.0.4) ------------------
+
+void MaermelAudioProcessor::loadProjectInstrumentNow (const ProjectInstrument& wanted)
+{
+    // Zuerst stumm, wenn das Projekt ein anderes Instrument bringt als das gerade spielende (oder es erst gesucht
+    // werden muss): Die Projektwerte gelten schon, das alte Instrument soll nicht mit ihnen weiterspielen. Gleiches
+    // Instrument: weiterspielen, es wird nur neu geladen (wie 1.0.3).
+    if (handedOverFile != juce::File() && handedOverFile != wanted.quickFile)
+        loadInstrumentNow (juce::File());
+
+    juce::File file = wanted.quickFile;          // schon in setStateInformation gefunden und eingetragen
+    if (file == juce::File())
+    {
+        juce::String report;
+        file = locateInstrument (wanted.path, wanted.relPath, wanted.fingerprint, report);
+        if (searchShouldStop())
+            return;                      // beendet oder durch einen neueren Auftrag ersetzt: der kümmert sich
+        if (file == juce::File())
+        {
+            markInstrumentNotFound (wanted, report);
+            return;
+        }
+        if (! prepareProjectInstrument (file, wanted, report))
+            return;
+    }
+    else if (searchShouldStop())
+    {
+        return;
+    }
+    loadInstrumentNow (file);
+    // Erst jetzt ist das Instrument samt Fingerabdruck eingetragen; bis hierher speicherte getStateInformation den
+    // gesuchten Pfad
+    forgetPendingProject (wanted.id);
+}
+
+bool MaermelAudioProcessor::prepareProjectInstrument (const juce::File& file, const ProjectInstrument& wanted,
+                                                      juce::String report)
+{
+    // Was bis 1.0.3 setStateInformation und loadInstrumentFile (file, false) vor dem Laden erledigten. Ohne diese
+    // Schritte zeigte die Oberfläche weiter den alten Namen.
+
+    // Ruhig bleiben, wenn das Instrument im gleichnamigen Ordner gefunden wurde (z. B. auf beiden Rechnern in
+    // „01 Pianos“) – der Normalfall auf einem zweiten Rechner mit anderem Library-Pfad. Dann nur ins Logfile; ein
+    // Hinweis in „Loading notes“ nur bei einem ganz anderen Ordner.
+    auto folderKey = [] (const juce::String& name)
+    {
+        return juce::String (maermel::unicode::composed (name.toLowerCase().toStdString()));
+    };
+    const juce::String savedParent = wanted.path.replaceCharacter ('\\', '/').upToLastOccurrenceOf ("/", false, false)
+                                         .fromLastOccurrenceOf ("/", false, false);
+    const bool sameFolderName = savedParent.isNotEmpty()
+                                && folderKey (savedParent) == folderKey (file.getParentDirectory().getFileName());
+    if (report.isNotEmpty() && sameFolderName)
+    {
+        ErrorLog::write (library->getSettings(), logErrorsActive.load(), logHeader(),
+                         file.getFileNameWithoutExtension(), report);
+        report.clear();
+    }
+
+    {
+        const juce::ScopedLock sl (infoLock);
+        if (pendingProject.id != wanted.id)
+            return false;                        // inzwischen ersetzt (zweites setStateInformation, selbst gewählt)
+        pendingProject.located = true;           // Name steht fest: Display zeigt ihn statt „SEARCHING ...“
+        unresolvedPath.clear();                  // ein geladenes Instrument ersetzt ein nicht gefundenes
+        unresolvedRelPath.clear();
+        unresolvedFingerprint.clear();
+        currentFile = file;
+        instrumentName = file.getFileNameWithoutExtension();
+        presetNote = fixActive.load() ? juce::String ("LOCK: settings kept") : juce::String();
+        instrumentInfo = "Loading ...";
+        locateNote = report;                     // leer, wenn der gespeicherte Pfad stimmte oder der Ordner gleich heißt
+        locateNoteFile = file;
+    }
+    liveReloadPending = false;
+    ++instrumentVersion;
+    hostNameChanged = true;                      // meldet der Timer an die DAW
+    return true;
+}
+
+void MaermelAudioProcessor::markInstrumentNotFound (const ProjectInstrument& wanted, const juce::String& report)
+{
+    const juce::String path = wanted.path;
+    const juce::String name = path.replaceCharacter ('\\', '/').fromLastOccurrenceOf ("/", false, false)
+                                  .upToLastOccurrenceOf (".", false, false);
+    juce::String notes = "Instrument not found: " + name + "\nSaved path: " + path;
+    if (wanted.relPath.isNotEmpty())
+        notes << "\nPath in the library: " << wanted.relPath;
+    notes << "\n\n" << report;
+
+    bool wasLoaded = false;
+    {
+        const juce::ScopedLock sl (infoLock);
+        if (pendingProject.id != wanted.id)
+            return;                              // inzwischen ersetzt
+        // Spielte in dieser Instanz noch ein anderes Instrument (Projekt in laufende Instanz geladen), wird es
+        // entladen – Stille statt des alten Klangs, und beim Speichern bleibt der gesuchte Pfad erhalten (1.0.3)
+        wasLoaded = clearInstrumentInfoLocked();
+        unresolvedPath = path;                   // beim Speichern des Projekts unverändert zurückschreiben
+        unresolvedRelPath = wanted.relPath;
+        unresolvedFingerprint = wanted.fingerprint;
+        loadingNotes = notes;
+        loadingNotesInstrument = name;
+        instrumentInfo = "Instrument not found: " + name;
+        currentAlert = "INSTRUMENT NOT FOUND !!";
+        pendingProject = ProjectInstrument();    // erledigt: ab jetzt gelten die unresolved-Angaben
+    }
+    ErrorLog::write (library->getSettings(), logErrorsActive.load(), logHeader(), name, notes);
+    liveReloadPending = false;
+    ++missingInstrumentAlert;                    // rote Meldung „INSTRUMENT NOT FOUND !!“
+    ++instrumentVersion;
+    hostNameChanged = true;
+    // Direkt entladen, NICHT über unloadInstrument: Das stellte aus dem Lade-Thread einen neuen Auftrag an sich selbst
+    // ein (hasNewerRequest wäre gesetzt, die Reihenfolge verwirrt)
+    if (wasLoaded)
+        loadInstrumentNow (juce::File());
+}
+
+bool MaermelAudioProcessor::isSearchingInstrument() const
+{
+    const juce::ScopedLock sl (infoLock);
+    return pendingProject.id != 0 && ! pendingProject.located;
+}
+
+void MaermelAudioProcessor::loaderFailed (bool projectJob, const ProjectInstrument& wanted, const juce::File& file,
+                                          const char* what)
+{
+    // Läuft im catch-Zweig des Lade-Threads: darf selbst nichts mehr nach außen werfen. Ein zweiter Fehler (wieder
+    // kein Speicher) bleibt still – Hauptsache, der Host läuft weiter.
+    try
+    {
+        const juce::String reason = juce::String::fromUTF8 (what);
+        if (projectJob)
+        {
+            // Wie „nicht gefunden“: Stille, rote Meldung, gesuchter Pfad bleibt beim Speichern erhalten
+            markInstrumentNotFound (wanted, "Search failed: " + reason);
+        }
+        else
+        {
+            ErrorLog::write (library->getSettings(), logErrorsActive.load(), logHeader(),
+                             file.getFileNameWithoutExtension(), "Loading failed: " + reason);
+        }
+    }
+    catch (...)
+    {
+    }
+}
+
+bool MaermelAudioProcessor::searchShouldStop() const
+{
+    return shuttingDown.load() || loader.hasNewerRequest();
 }
 
 juce::String MaermelAudioProcessor::libraryRelativePath (const juce::File& file) const
@@ -2395,20 +2802,16 @@ juce::String MaermelAudioProcessor::libraryRelativePath (const juce::File& file)
     return file.getRelativePathFrom (root).replaceCharacter ('\\', '/');
 }
 
-// Instrument eines DAW-Projekts auf diesem Rechner finden (z. B. Library an anderer Stelle als beim Speichern):
-//  1. der gespeicherte vollständige Pfad
-//  2. der Pfad relativ zur Library – gespeichert oder (ältere Projekte) aus dem vollständigen Pfad abgeleitet:
-//     alles hinter dem Ordner, der so heißt wie die Library dieses Rechners
-//  3. Suche nach Dateien gleichen Namens in der Library; Auswahl über den Fingerabdruck der Sample-Namen
-//     (mindestens die Hälfte gemeinsam), Vorrang für den gleichen Unterordner; bei Gleichstand wird nichts geladen
-// report: Hinweis für Loading notes (leer, wenn der gespeicherte Pfad stimmte)
-juce::File MaermelAudioProcessor::locateInstrument (const juce::String& savedPath, const juce::String& savedRelPath,
-                                                    const juce::String& fingerprint, juce::String& report) const
+// Schritte 1 und 2 von locateInstrument (seit 1.0.4 eigene Funktion): gespeicherter Pfad, sonst derselbe Pfad
+// relativ zur Library. Nur je eine Dateiprüfung – deshalb auch direkt in setStateInformation, damit im Normalfall
+// (Projekt auf demselben Rechner wieder geöffnet) Name und DAW-Anzeige sofort stimmen, wie in 1.0.3.
+// Leeres Ergebnis mit leerem report: weitersuchen; mit report: ohne Library-Ordner keine Suche möglich.
+juce::File MaermelAudioProcessor::quickLocate (const juce::String& savedPath, const juce::String& savedRelPath,
+                                               juce::String& report) const
 {
     report.clear();
     const juce::String unified = savedPath.replaceCharacter ('\\', '/');
     const juce::String fileName = unified.fromLastOccurrenceOf ("/", false, false);
-    const juce::String parentName = unified.upToLastOccurrenceOf ("/", false, false).fromLastOccurrenceOf ("/", false, false);
 
     // 1. gespeicherter Pfad: "~/…" (seit 23.11.2026) oder vollständig (ältere Projekte). Ein Pfad von einem anderen
     //    System ist hier evtl. gar kein gültiger absoluter Pfad – fileFromStoredPath gibt dann keine Datei zurück.
@@ -2450,27 +2853,108 @@ juce::File MaermelAudioProcessor::locateInstrument (const juce::String& savedPat
         }
     }
 
+    return {};
+}
+
+// Instrument eines DAW-Projekts auf diesem Rechner finden (z. B. Library an anderer Stelle als beim Speichern):
+//  1. der gespeicherte vollständige Pfad
+//  2. der Pfad relativ zur Library – gespeichert oder (ältere Projekte) aus dem vollständigen Pfad abgeleitet:
+//     alles hinter dem Ordner, der so heißt wie die Library dieses Rechners
+//  3. Suche nach Dateien gleichen Namens in der Library; Auswahl über den Fingerabdruck der Sample-Namen
+//     (mindestens die Hälfte gemeinsam), Vorrang für den gleichen Unterordner; bei Gleichstand wird nichts geladen.
+//     Seit 1.0.4 zuerst im LibraryIndex (schnell, ohne Datenträger), sonst wie bisher über den Datenträger.
+// report: Hinweis für Loading notes (leer, wenn der gespeicherte Pfad stimmte)
+// Läuft seit 1.0.4 im Lade-Thread und bricht beim Beenden oder bei einem neueren Auftrag ab (searchShouldStop):
+// Ergebnis dann leer, der Aufrufer prüft das selbst noch einmal.
+juce::File MaermelAudioProcessor::locateInstrument (const juce::String& savedPath, const juce::String& savedRelPath,
+                                                    const juce::String& fingerprint, juce::String& report) const
+{
+    // Schritte 1 und 2 (je eine Dateiprüfung, wie in setStateInformation)
+    const juce::File quick = quickLocate (savedPath, savedRelPath, report);
+    if (quick != juce::File() || report.isNotEmpty())
+        return quick;                    // gefunden, oder ohne Library-Ordner keine Suche möglich
+
+    const juce::String unified = savedPath.replaceCharacter ('\\', '/');
+    const juce::String fileName = unified.fromLastOccurrenceOf ("/", false, false);
+    const juce::String parentName = unified.upToLastOccurrenceOf ("/", false, false).fromLastOccurrenceOf ("/", false, false);
+    const juce::File root = library->getRootFolder();
+    if (fileName.isEmpty())
+        return {};
+    const juce::String savedNote = "\n(saved path: " + savedPath + ")\nSave the project to store the new location.";
+    auto shown = [&root] (const juce::File& f) { return f.getRelativePathFrom (root).replaceCharacter ('\\', '/'); };
+
     // 3. Suche nach Dateien gleichen Namens (ohne Groß/klein; Umlaute in beiden Unicode-Formen)
     auto key = [] (const juce::String& s) { return maermel::unicode::composed (s.toLowerCase().toStdString()); };
     const std::string wanted = key (fileName);
     const juce::String extension = fileName.fromLastOccurrenceOf (".", true, false);
-    std::vector<juce::File> candidates;
-    // Alle Dateien durchgehen und die Endung selbst prüfen: Der Platzhalter "*.sfz" des Iterators unterscheidet
-    // auf Linux Groß/klein, „Piano.SFZ“ würde sonst nicht gefunden (seit 1.0.3). Gelesen wird dadurch nicht mehr –
-    // der Iterator listet den Ordner ohnehin vollständig und filtert erst danach.
-    for (const auto& entry : juce::RangedDirectoryIterator (root, true, "*", juce::File::findFiles))
-        if (entry.getFile().hasFileExtension (extension) && key (entry.getFile().getFileName()) == wanted)
-            candidates.push_back (entry.getFile());
-
-    std::vector<std::string> parents;
-    std::vector<std::vector<uint32_t>> prints;
-    for (const auto& c : candidates)
+    auto matches = [&] (const juce::File& f)
     {
-        parents.push_back (c.getParentDirectory().getFileName().toStdString());
-        prints.push_back (maermel::sampleFingerprint (c.getFullPathName().replaceCharacter ('\\', '/').toStdString()));
-    }
+        return f.hasFileExtension (extension) && key (f.getFileName()) == wanted;
+    };
+
+    // Unter mehreren gleichnamigen Kandidaten wählen (Ordnername und Fingerabdruck). Der Fingerabdruck liest den
+    // SFZ-Text jedes Kandidaten – dazwischen auf Abbruch prüfen.
     const auto stored = maermel::fingerprintFromString (fingerprint.toStdString());
-    const auto choice = maermel::chooseCandidate (parents, prints, parentName.toStdString(), stored);
+    auto choose = [&] (const std::vector<juce::File>& candidates, maermel::LocateChoice& choice)
+    {
+        std::vector<std::string> parents;
+        std::vector<std::vector<uint32_t>> prints;
+        for (const auto& c : candidates)
+        {
+            if (searchShouldStop())
+                return false;
+            parents.push_back (c.getParentDirectory().getFileName().toStdString());
+            prints.push_back (maermel::sampleFingerprint (c.getFullPathName().replaceCharacter ('\\', '/').toStdString()));
+        }
+        choice = maermel::chooseCandidate (parents, prints, parentName.toStdString(), stored);
+        return true;
+    };
+
+    // 3a. Kandidaten aus dem LibraryIndex. Er kennt alle Instrumente schon (Hintergrund-Scan), kann aber veraltet
+    //     sein: Datei muss noch existieren, und der Stand muss zum aktuellen Library-Ordner gehören.
+    //     EXS-Dateien stehen dort nur, wenn es kein gleichnamiges SFZ gibt – für EXS deshalb gleich der Datenträger.
+    std::vector<juce::File> candidates;
+    maermel::LocateChoice choice;
+    bool chosen = false;
+    if (! extension.equalsIgnoreCase (".exs"))
+    {
+        if (auto snapshot = library->getSnapshot())
+        {
+            if (snapshot->directory == root)
+            {
+                for (const auto& f : LibraryIndex::flatten (*snapshot))
+                    if (matches (f) && f.existsAsFile())
+                        candidates.push_back (f);
+                if (! candidates.empty())
+                {
+                    if (! choose (candidates, choice))
+                        return {};
+                    chosen = (choice.index >= 0);
+                }
+            }
+        }
+    }
+
+    // 3b. Datenträger wie bis 1.0.3: wenn der Index nichts fand (noch nicht fertig, veraltet) ODER keinen Kandidaten
+    //     auswählen konnte – die richtige Datei kann in einem Ordner liegen, den der Index nicht kennt (z. B. ein
+    //     Ordner „<Name> Samples“). Sonst gäbe es Projekte, die 1.0.3 findet und 1.0.4 nicht. Dann wird mit allen
+    //     Kandidaten vom Datenträger neu gewählt, und die Meldung richtet sich nach diesem Ergebnis.
+    if (! chosen)
+    {
+        candidates.clear();
+        // Alle Dateien durchgehen und die Endung selbst prüfen: Der Platzhalter "*.sfz" des Iterators unterscheidet
+        // auf Linux Groß/klein, „Piano.SFZ“ würde sonst nicht gefunden (seit 1.0.3). Gelesen wird dadurch nicht
+        // mehr – der Iterator listet den Ordner ohnehin vollständig und filtert erst danach.
+        for (const auto& entry : juce::RangedDirectoryIterator (root, true, "*", juce::File::findFiles))
+        {
+            if (searchShouldStop())
+                return {};                       // Abbruch je Eintrag (große Library, Netzlaufwerk)
+            if (matches (entry.getFile()))
+                candidates.push_back (entry.getFile());
+        }
+        if (! choose (candidates, choice))
+            return {};
+    }
 
     if (choice.index >= 0)
     {

@@ -7,6 +7,9 @@
 
 #include "MaermelControls.h"
 
+#include <cmath>
+#include <utility>
+
 namespace maermel::ui
 {
 
@@ -38,6 +41,7 @@ void InstrumentDisplay::paint (juce::Graphics& g)
         DotText::draw (g, juce::String::fromUTF8 ("▸"), r.getWidth() - 9.0f, top, juce::Justification::right);
     }
     // Platz in Zeichen merken (hängt vom Bildschirm ab: Punktabstand 1,5 auf Retina, sonst 2) – für fits()
+    // Muss hier vor DotText::draw stehen: draw kehrt bei Bereichen außerhalb des Clip-Bereichs früh zurück.
     const float maxWidth = r.getWidth() - 2.0f * kArrowZone - 4.0f;
     const float pitch = DotText::lineHeight (g) / 8.0f;
     maxChars = (int) std::floor ((maxWidth + pitch) / (pitch * 6.0f));

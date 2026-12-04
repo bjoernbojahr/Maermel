@@ -8,11 +8,12 @@
 #include "SettingsDialog.h"
 #include "ParameterControl.h"
 #include "FileDialogs.h"
+#include "ErrorLog.h"
+#include "VelocityTools.h"
 
 #include <cmath>
 #include <iterator>
-#include "ErrorLog.h"
-#include "VelocityTools.h"
+#include <string>
 
 namespace
 {
@@ -240,7 +241,7 @@ SettingsComponent::SettingsComponent (MaermelAudioProcessor& p)
     blueButton.onClick = [chooseBackground] { chooseBackground (true); };
     addAndMakeVisible (greyButton);
     addAndMakeVisible (blueButton);
-    showBackground (settings.getBoolValue (kBlueBackgroundKey, true));   // Standard: Blau
+    showBackground (settings.getBoolValue (kBlueBackgroundKey, kBlueBackgroundDefault));
     updateLogControls();
 
     // --- Velocity-Kurve (global, für das eigene Masterkeyboard) ---

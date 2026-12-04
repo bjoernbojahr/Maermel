@@ -20,6 +20,7 @@
 #include "NotesPanel.h"
 
 #include <array>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -169,6 +170,7 @@ private:
 
     std::unique_ptr<AboutPanel> aboutPanel;
     std::unique_ptr<NotesPanel> notesPanel;   // Tafel „Loading notes“
+    bool panelOpen() const;   // About-Box oder Loading notes offen (decken das Fenster ab)
 
     float userScale = 1.0f, hostScale = 1.0f;
 

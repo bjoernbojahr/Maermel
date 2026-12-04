@@ -18,6 +18,8 @@
 #endif
 
 #include <cmath>
+#include <map>
+#include <utility>
 #include <vector>
 
 namespace maermel::ui
@@ -86,10 +88,47 @@ void drawLabel (juce::Graphics& g, const juce::String& text, float x, float y, f
     g.drawText (text, r, (just.getOnlyHorizontalFlags() | juce::Justification::top), false);
 }
 
+namespace
+{
+// Gemerkte Textbreiten (Schlüssel: Schrifthöhe und Text). Das Ausmessen (Text-Shaping) ist teuer und lief bisher bei
+// jedem Neuzeichnen, obwohl sich Beschriftungen und Schrift nie ändern. Die Breiten sind in logischen Punkten und
+// hängen nicht vom Bildschirm ab; geleert wird bei jeder Größenänderung trotzdem (clearTextWidthCache) –
+// sicherheitshalber, es kostet nur wenige neue Messungen.
+// Die Liste ist static und wird von allen offenen Fenstern gemeinsam genutzt (auch das Leeren gilt für alle,
+// harmlos). Nur der Message-Thread zeichnet, deshalb braucht sie keine Sperre.
+std::map<std::pair<float, juce::String>, float>& textWidths()
+{
+    static std::map<std::pair<float, juce::String>, float> widths;
+    return widths;
+}
+} // namespace
+
+float labelTextWidth (float height, const juce::String& text)
+{
+    auto& widths = textWidths();
+    const auto key = std::make_pair (height, text);
+    const auto found = widths.find (key);
+    if (found != widths.end())
+        return found->second;                         // schon einmal gemessen
+
+    const float width = juce::GlyphArrangement::getStringWidth (labelFont (height), text);
+    widths[key] = width;
+    return width;
+}
+
+void clearTextWidthCache()
+{
+    textWidths().clear();
+}
+
 void drawFrame (juce::Graphics& g, juce::Rectangle<float> r, const juce::String& title)
 {
-    const auto font = labelFont (12.0f);
-    const float titleW = juce::GlyphArrangement::getStringWidth (font, title) + 12.0f;
+    // Nichts zu tun, wenn der neu zu zeichnende Bereich weder Rahmen noch Titel berührt (z. B. MIDI-Leuchtstreifen,
+    // 30-mal pro Sekunde). Der Titel steht 8 Punkte über dem Rahmen, daher oben großzügig erweitern.
+    if (! g.clipRegionIntersects (r.expanded (2.0f, 10.0f).getSmallestIntegerContainer()))
+        return;
+
+    const float titleW = labelTextWidth (12.0f, title) + 12.0f;
     const juce::Rectangle<float> gap (r.getX() + 10.0f, r.getY() - 4.0f, titleW, 8.0f);
 
     g.saveState();
@@ -183,8 +222,8 @@ juce::Image makeBrushedBackground (int w, int h, bool blue)
         const float row = gauss() * 2.8f;
         for (int x = 0; x < w; ++x)
         {
-            // Abweichung vom Grundton; helle Anteile nur zu 55 % (weniger Kontrast, ruhiger auf älteren Displays),
-            // dunkle Anteile unverändert
+            // Abweichung vom Grundton; helle Anteile nur zum Anteil brightShare (Grau 55 %, Blau 25 %: weniger
+            // Kontrast, ruhiger auf älteren Displays), dunkle Anteile unverändert
             float d = streak[(size_t) x] * 6.0f + row + gauss() * 1.8f;
             if (d > 0.0f)
                 d *= brightShare;
@@ -266,6 +305,24 @@ bool DotText::draw (juce::Graphics& g, const juce::String& textIn, float x, floa
         glowAlpha = 0.32f;
     }
 
+    // Liegt der ganze Text außerhalb des neu zu zeichnenden Bereichs, nichts zeichnen. Häufigster Fall: Der rote
+    // MIDI-Streifen unter der Schrift wird beim Spielen 30-mal pro Sekunde neu gezeichnet; JUCE ruft dafür auch paint
+    // des Displays auf, nur mit kleinem Clip-Bereich. Das Leuchten ragt um glowGrow über die Punkte hinaus.
+    // truncated steht hier schon fest; InstrumentDisplay::paint berechnet maxChars vorher selbst.
+    const juce::Rectangle<float> textArea (x0 - glowGrow, y0 - glowGrow,
+                                           width + 2.0f * glowGrow, geo.pitch * 8.0f + 2.0f * glowGrow);
+    if (! g.clipRegionIntersects (textArea.getSmallestIntegerContainer()))
+        return truncated;
+
+    // Schritt 1: Punkte sammeln. Die Schleife über Zeichen, Zeilen und Spalten ist dieselbe wie bisher, zeichnet
+    // aber noch nichts, sondern legt jeden Punkt in eine von zwei Listen (an / aus).
+    // static: Die Listen behalten ihren Speicher zwischen den Aufrufen, so wird nicht bei jedem Zeichnen neu
+    // angelegt. Unbedenklich, weil nur der Message-Thread zeichnet (Märmel nutzt kein OpenGL; mit OpenGL-Kontext
+    // liefe paint auf dessen Thread, in JUCE aber unter Sperre des Message-Threads).
+    static std::vector<juce::Rectangle<float>> onDots, offDots;
+    onDots.clear();
+    offDots.clear();
+
     int index = 0;
     for (auto it = text.getCharPointer(); ! it.isEmpty(); ++index)
     {
@@ -283,20 +340,28 @@ bool DotText::draw (juce::Graphics& g, const juce::String& textIn, float x, floa
                 const bool on = ((glyph->rows[row] >> (4 - col)) & 1) != 0;
                 const juce::Rectangle<float> r (cx + (float) col * geo.pitch, y0 + (float) row * geo.pitch, dot, dot);
                 if (on)
-                {
-                    g.setColour (onColour.withAlpha (glowAlpha));
-                    g.fillRect (r.expanded (glowGrow));
-                    g.setColour (onColour);
-                    g.fillRect (r);
-                }
+                    onDots.push_back (r);
                 else
-                {
-                    g.setColour (offColour);
-                    g.fillRect (r);
-                }
+                    offDots.push_back (r);
             }
         }
     }
+
+    // Schritt 2: in drei Schichten zeichnen, je Schicht nur einmal die Farbe setzen. setColour war laut Messung
+    // der teuerste Teil (CoreGraphics setFill), bisher lief es bis zu dreimal je Punkt.
+    // Reihenfolge: Aus-Punkte unten, darüber das Leuchten, oben die An-Punkte.
+    g.setColour (offColour);
+    for (const auto& r : offDots)
+        g.fillRect (r);
+
+    g.setColour (onColour.withAlpha (glowAlpha));
+    for (const auto& r : onDots)
+        g.fillRect (r.expanded (glowGrow));
+
+    g.setColour (onColour);
+    for (const auto& r : onDots)
+        g.fillRect (r);
+
     return truncated;
 }
 
@@ -526,9 +591,8 @@ void LookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, 
     {
         const juce::String left = text.upToFirstOccurrenceOf ("->", false, false);
         const juce::String right = text.fromFirstOccurrenceOf ("->", false, false);
-        const juce::Font font = labelFont (10.0f);
-        const float wl = juce::GlyphArrangement::getStringWidth (font, left);
-        const float wr = juce::GlyphArrangement::getStringWidth (font, right);
+        const float wl = labelTextWidth (10.0f, left);    // gemerkte Breiten, siehe labelTextWidth
+        const float wr = labelTextWidth (10.0f, right);
         const float gap = 9.0f;
         float x = area.getCentreX() - (wl + gap + wr) * 0.5f;
         g.drawText (left, juce::Rectangle<float> (x, area.getY(), wl + 1.0f, area.getHeight()), juce::Justification::centredLeft, false);

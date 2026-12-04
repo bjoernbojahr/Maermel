@@ -7,6 +7,8 @@
 
 #include "LibraryIndex.h"
 
+#include <utility>
+
 namespace
 {
 // Bei Änderungen am Inhalt des Caches erhöhen (2: EXS-Dateien aufgenommen)

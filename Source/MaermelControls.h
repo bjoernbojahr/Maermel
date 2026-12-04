@@ -61,7 +61,9 @@ public:
     void refresh();
 
 private:
-    void sliderValueChanged (juce::Slider*) override { repaint(); }
+    // Nur neu zeichnen, wenn sich der angezeigte Text ändert. Beim Ziehen bleibt der gerundete Wert oft gleich,
+    // und jedes Neuzeichnen zieht den Editor dahinter mit (das Wertefeld ist wegen der runden Ecken nicht deckend).
+    void sliderValueChanged (juce::Slider*) override { refresh(); }
     void finishEditing (bool apply);
     juce::String currentText();
 

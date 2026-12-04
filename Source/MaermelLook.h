@@ -47,6 +47,13 @@ void drawLabel (juce::Graphics& g, const juce::String& text, float x, float y, f
 // Sektionsrahmen mit Titel oben links (Linie hinter dem Titel ausgespart)
 void drawFrame (juce::Graphics& g, juce::Rectangle<float> r, const juce::String& title);
 
+// Breite einer Beschriftung in labelFont (height), also nicht fett (strong = false); wird einmal gemessen und dann
+// gemerkt. Für fette Beschriftungen nicht verwenden, sonst stimmt die Breite nicht.
+float labelTextWidth (float height, const juce::String& text);
+
+// Gemerkte Textbreiten verwerfen (bei jeder Größenänderung des Fensters aufrufen)
+void clearTextWidthCache();
+
 // Schwarzes „Plastikglas“ (Displays, Wertefelder, Tastengruppen)
 // Anzeige-Glas. topEdge: Höhe (Punkte) des dunklen Rands oben innen, unter dem der Glanz beginnt (seit 23.11.2026,
 // nach Björns Skizze): 1 für die kleinen Wertefelder, 2 für die Stimmenwahl, 3 für die Instrument-Anzeige.
@@ -59,8 +66,11 @@ void drawLed (juce::Graphics& g, juce::Point<float> centre, bool on, float radiu
 void drawGlow (juce::Graphics& g, juce::Rectangle<float> area, juce::Colour colour, float strength);
 
 // Gebürsteter Hintergrund in Bildpunkten (lange waagerechte Schliffspuren); einmal erzeugen und zwischenspeichern.
-// blue = false: Grau (Standard), helle Anteile der Bürstung auf 55 %.
 // blue = true:  leicht blau wie in den Entwürfen und ruhiger (helle Anteile auf 25 %), z. B. für ältere Displays.
+//               Standard der Oberfläche (SettingsComponent::kBlueBackgroundDefault).
+// blue = false: Grau, helle Anteile der Bürstung auf 55 %.
+// Der Vorgabewert false des Parameters ist nur der Funktionsstandard; welche Variante die Oberfläche zeigt, steht in
+// den Einstellungen.
 juce::Image makeBrushedBackground (int widthPx, int heightPx, bool blue = false);
 
 // ---------------------------------------------------------------------------

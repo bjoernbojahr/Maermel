@@ -82,6 +82,8 @@ public:
     void setFixActive (bool active) noexcept { fixActive = active; }
     juce::File getInstrumentFile() const;
     juce::String getInstrumentName() const;
+    // Instrument eines Projekts wird noch gesucht (seit 1.0.4): Das Display zeigt dann „SEARCHING ...“
+    bool isSearchingInstrument() const;
     juce::String getInstrumentInfo() const;
     int getInstrumentVersion() const noexcept           { return instrumentVersion.load(); }
 
@@ -192,22 +194,52 @@ public:
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
-    // Lädt Instrumente in einem eigenen Thread, damit weder Oberfläche noch Audio warten
+    // Instrument aus einem DAW-Projekt, das erst gesucht werden muss (seit 1.0.4 im Lade-Thread, siehe
+    // setStateInformation und locateInstrument)
+    struct ProjectInstrument
+    {
+        juce::String path, relPath, fingerprint;   // wie im Projekt gespeichert
+        int id = 0;                                // laufende Nummer; 0 = kein Auftrag
+        // Schon in setStateInformation gefunden (gespeicherter Pfad bzw. Pfad in der Library, je eine Dateiprüfung):
+        // Der Lade-Thread lädt dann direkt, ohne Suche. Leer = Suche nötig.
+        juce::File quickFile;
+        juce::String quickReport;                  // Hinweis dazu (leer, wenn der gespeicherte Pfad stimmte)
+        bool located = false;                      // Instrument eingetragen (Name stimmt) – nur noch Laden offen
+    };
+
+    // Lädt Instrumente in einem eigenen Thread, damit weder Oberfläche noch Audio warten. Seit 1.0.4 sucht er auch das
+    // Instrument eines DAW-Projekts. Beide Auftragsarten teilen sich EINEN Platz: Es gilt immer der letzte Auftrag,
+    // egal welcher Art – ein später gewähltes Instrument ersetzt eine laufende Suche und umgekehrt.
     class InstrumentLoader : public juce::Thread
     {
     public:
         explicit InstrumentLoader (MaermelAudioProcessor& p) : juce::Thread ("Maermel Loader"), owner (p) {}
-        void request (const juce::File& file);
+        void request (const juce::File& file);                 // Datei laden (leer = entladen)
+        void requestProject (const ProjectInstrument& wanted); // Projekt-Instrument suchen und laden
         bool hasNewerRequest() const;
         void run() override;
     private:
+        struct LoadRequest
+        {
+            enum class Kind { File, Project } kind = Kind::File;
+            juce::File file;                 // Kind::File
+            ProjectInstrument project;       // Kind::Project
+        };
         MaermelAudioProcessor& owner;
         mutable juce::CriticalSection requestLock;
-        juce::File requested;
+        LoadRequest requested;
         bool pending = false;
     };
 
     void loadInstrumentNow (const juce::File& file);   // Loader-Thread; leere Datei = entladen
+    // Loader-Thread (seit 1.0.4): Projekt-Instrument suchen, dann laden oder als nicht gefunden markieren
+    void loadProjectInstrumentNow (const ProjectInstrument& wanted);
+    bool prepareProjectInstrument (const juce::File& file, const ProjectInstrument& wanted, juce::String report);
+    void markInstrumentNotFound (const ProjectInstrument& wanted, const juce::String& report);
+    bool clearInstrumentInfoLocked();                  // Anzeige auf „kein Instrument“; Aufrufer hält infoLock
+    void forgetPendingProject (int id);                // Suchauftrag erledigt (0 = jeden)
+    // Ausnahme im Lade-Thread (seit 1.0.4): Logfile; ein Projekt-Instrument gilt dann als nicht gefunden
+    void loaderFailed (bool projectJob, const ProjectInstrument& wanted, const juce::File& file, const char* what);
     void unloadInstrument();                           // Instrument entladen (Stille), über den Loader-Thread
     std::atomic<float>* rawParameter (const juce::String& id);   // getRawParameterValue mit Prüfung (Debug)
     void notifyHostAboutName();                        // Message-Thread: DAW über neuen Namen informieren
@@ -256,7 +288,9 @@ private:
     DeferredSettings deferred;                     // unter deferredLock
     juce::CriticalSection deferredLock;
     void deferSettings (const juce::File& file, const juce::XmlElement* preset);   // Message-Thread
-    void cancelDeferredSettings();                 // Message-Thread: neuer Wechsel ohne neue Einstellungen
+    // Neuer Wechsel ohne neue Einstellungen. Arbeitet unter deferredLock und ist damit thread-sicher – nötig, weil
+    // setStateInformation bei manchen Hosts nicht auf dem Message-Thread läuft (siehe fixActive).
+    void cancelDeferredSettings();
     void loadFinished (const juce::File& file);    // Loader-Thread: Message-Thread anstoßen, falls Einstellungen warten
     void handleAsyncUpdate() override;             // Message-Thread: Einstellungen setzen, dann Instrument übergeben
     void handOverInstrument (std::shared_ptr<const maermel::Instrument> instrument);   // an den Audio-Thread
@@ -286,6 +320,19 @@ private:
     std::atomic<int> currentMissingSamples { 0 };        // fehlende Samples des aktuellen Instruments
     class ExportJob;                                     // Hintergrund-Thread für den Export
     std::unique_ptr<juce::Thread> exportJob;
+    // Gesetzt im Destruktor (seit 1.0.4): Lader und Export brechen dann spätestens nach einem Block (1 MB) bzw. einer
+    // Datei ab, statt dass stopThread sie nach der Wartezeit gewaltsam beendet. Die Engine (ohne JUCE) bekommt einen
+    // Zeiger darauf über maermel::MemoryGuard::cancel.
+    std::atomic<bool> shuttingDown { false };
+    // Laufendes Laden abbrechen (seit 1.0.4): beim Beenden ODER sobald ein neuerer Auftrag wartet – dessen Ergebnis
+    // würde sonst nach dem Laden ohnehin verworfen (z. B. beim Durchschalten großer Instrumente mit den Pfeiltasten).
+    // MemoryGuard::cancel zeigt hierauf. Gesetzt in request/requestProject, zurückgesetzt beim Übernehmen des
+    // nächsten Auftrags – beides unter requestLock, damit kein Abbruch verloren geht. Der Export nutzt weiter
+    // nur shuttingDown.
+    std::atomic<bool> abortCurrentLoad { false };
+    // Datei des Instruments, das zuletzt an den Audio-Thread übergeben wurde (leer = keins). Nur im Lade-Thread
+    // benutzt; currentFile zeigt dagegen schon das gewünschte Instrument, auch wenn es noch lädt.
+    juce::File handedOverFile;
     std::atomic<int> exportState { exportIdle }, exportDone { 0 }, exportTotal { 0 };
     juce::File currentFile;
     juce::String instrumentName { "No Instrument" }, instrumentInfo;
@@ -307,9 +354,21 @@ private:
     juce::String unresolvedPath, unresolvedRelPath, unresolvedFingerprint;
     juce::String locateNote;
     juce::File locateNoteFile;
+    // Suche läuft noch (seit 1.0.4): getStateInformation schreibt dann diese Angaben, nicht „kein Instrument“.
+    // id 0 = keine Suche offen. projectRequestCounter vergibt die Nummern. Beides unter infoLock.
+    ProjectInstrument pendingProject;
+    int projectRequestCounter = 0;
+    // Der Lade-Thread kann der DAW den neuen Namen nicht selbst melden (nur vom Message-Thread aus); er setzt dieses
+    // Flag, der 20-Hz-Timer des Prozessors meldet es (läuft auch bei geschlossenem Plugin-Fenster).
+    std::atomic<bool> hostNameChanged { false };
     juce::String libraryRelativePath (const juce::File& file) const;
+    // Loader-Thread; bricht beim Beenden oder bei einem neueren Auftrag ab (leeres Ergebnis)
     juce::File locateInstrument (const juce::String& savedPath, const juce::String& savedRelPath,
                                  const juce::String& fingerprint, juce::String& report) const;
+    bool searchShouldStop() const;                     // Beenden oder neuerer Auftrag
+    // Schritte 1 und 2 der Suche (gespeicherter Pfad, Pfad in der Library): je eine Dateiprüfung, deshalb auch direkt
+    // in setStateInformation. Leer = nicht gefunden; report wie bei locateInstrument.
+    juce::File quickLocate (const juce::String& savedPath, const juce::String& savedRelPath, juce::String& report) const;
     std::atomic<int> midiNoteCount { 0 }, midiNoteVelocity { 0 };   // für die MIDI-Anzeige
     // Speicherschutz (nur Loader-Thread): zuletzt übergebenes Instrument und sein Speicherbedarf
     std::weak_ptr<const maermel::Instrument> lastInstrument;

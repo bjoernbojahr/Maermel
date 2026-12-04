@@ -16,6 +16,7 @@
 
 #include <array>
 #include <functional>
+#include <memory>
 
 class SettingsComponent : public juce::Component,
                           private juce::Timer
@@ -34,6 +35,9 @@ public:
     // Hintergrund: Grau (Standard) oder Blau, ruhiger; global gespeichert
     std::function<void (bool blue)> onBackgroundChanged;
     static constexpr const char* kBlueBackgroundKey = "blueBackground";
+    // Standard ohne Eintrag in der Einstellungsdatei: Blau. Steht nur hier – Editor und Einstellungsdialog lesen beide
+    // diese Konstante, damit sie nicht auseinanderlaufen können.
+    static constexpr bool kBlueBackgroundDefault = true;
 
     // Fenstergröße: global gespeichert, gilt für alle Instanzen
     static constexpr const char* kGuiScaleKey = "guiScale";

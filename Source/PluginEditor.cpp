@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstring>
 #include <iterator>
+#include <utility>
 
 using namespace maermel::ui;
 
@@ -380,7 +381,8 @@ MaermelAudioProcessorEditor::MaermelAudioProcessorEditor (MaermelAudioProcessor&
     setWantsKeyboardFocus (true);   // für Cmd/Strg+C und +V
     setSize (kWidth, kHeight);
     userScale = (float) library->getSettings().getDoubleValue (SettingsComponent::kGuiScaleKey, 1.0);
-    blueBackground = library->getSettings().getBoolValue (SettingsComponent::kBlueBackgroundKey, true);   // Standard: Blau
+    blueBackground = library->getSettings().getBoolValue (SettingsComponent::kBlueBackgroundKey,
+                                                         SettingsComponent::kBlueBackgroundDefault);
     applyScale();
 
     // Warnungen beim Öffnen des Fensters (seit 1.0.3): Die Zähler im Prozessor zählen alle Warnungen seit dem Start der
@@ -542,6 +544,13 @@ void MaermelAudioProcessorEditor::refreshDisplay()
         statusIsAlert = false;
     }
     // Rote Warnung: Pfeile ausblenden; normale Meldungen und der Instrumentname mit Pfeilen
+    if (! statusActive && audioProcessor.isSearchingInstrument())
+    {
+        // Instrument eines Projekts wird noch gesucht (seit 1.0.4, Lade-Thread): statt des alten Namens, ohne Pfeile –
+        // Weiterschalten wäre hier missverständlich
+        display.setText ("SEARCHING ...", colours::cyan, false);
+        return;
+    }
     display.setText (statusActive ? statusText : audioProcessor.getInstrumentName(),
                      statusIsAlert ? colours::red : colours::cyan, ! statusIsAlert);
 }
@@ -899,10 +908,11 @@ void MaermelAudioProcessorEditor::chooseFile()
     fileChooser = std::make_unique<juce::FileChooser> ("Load instrument or preset", audioProcessor.getInstrumentFile(),
                                                        library->isShowingExs() ? "*.sfz;*.sfzp;*.exs" : "*.sfz;*.sfzp",
                                                        maermel::kUseNativeFileDialogs);   // Linux: siehe FileDialogs.h
-    const auto flags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles;
+    // browserFlags statt flags: juce::Component hat selbst ein Mitglied „flags“ (Warnung C4458 in Visual Studio)
+    const auto browserFlags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles;
 
     juce::Component::SafePointer<MaermelAudioProcessorEditor> safe (this);
-    fileChooser->launchAsync (flags, [safe] (const juce::FileChooser& chooser)
+    fileChooser->launchAsync (browserFlags, [safe] (const juce::FileChooser& chooser)
     {
         const juce::File file = chooser.getResult();
         if (safe != nullptr && file.existsAsFile())
@@ -915,17 +925,18 @@ void MaermelAudioProcessorEditor::exportInstrument()
     // Speichern-Dialog: Ordner und Name wählen (z. B. im Gig-Ordner); das System fragt vor dem Überschreiben.
     // Daneben entstehen die .sfzp und der Ordner „<Name> Samples“.
     auto& settings = library->getSettings();
-    juce::File start (settings.getValue ("lastExportFolder"));
-    if (! start.isDirectory())
-        start = library->getRootFolder();
-    const juce::File suggestion = start.getChildFile (audioProcessor.getInstrumentFile().getFileNameWithoutExtension() + ".sfz");
+    // folder statt start: „start“ ist der gleichnamige Regler des Editors (Warnung C4458 in Visual Studio)
+    juce::File folder (settings.getValue ("lastExportFolder"));
+    if (! folder.isDirectory())
+        folder = library->getRootFolder();
+    const juce::File suggestion = folder.getChildFile (audioProcessor.getInstrumentFile().getFileNameWithoutExtension() + ".sfz");
 
     fileChooser = std::make_unique<juce::FileChooser> ("Export instrument with samples", suggestion, "*.sfz",
                                                        maermel::kUseNativeFileDialogs);
     juce::Component::SafePointer<MaermelAudioProcessorEditor> safe (this);
-    const int flags = juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
-                    | juce::FileBrowserComponent::warnAboutOverwriting;
-    fileChooser->launchAsync (flags, [safe] (const juce::FileChooser& chooser)
+    const int browserFlags = juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                           | juce::FileBrowserComponent::warnAboutOverwriting;
+    fileChooser->launchAsync (browserFlags, [safe] (const juce::FileChooser& chooser)
     {
         if (safe == nullptr)
             return;
@@ -993,6 +1004,11 @@ constexpr float kGlowMax = 0.66f;         // Obergrenze: Helligkeit bei Anschlag
 constexpr int kGlowFullVelocity = 72;     // ab diesem Anschlag volle (gedeckelte) Helligkeit
 }
 
+bool MaermelAudioProcessorEditor::panelOpen() const
+{
+    return aboutPanel != nullptr || notesPanel != nullptr;
+}
+
 juce::Rectangle<int> MaermelAudioProcessorEditor::midiGlowArea() const
 {
     return juce::Rectangle<float> (kDisplay.getX(), kGlowCentreY - 4.0f, kDisplay.getWidth(), 8.0f)
@@ -1016,13 +1032,17 @@ void MaermelAudioProcessorEditor::updateMidiGlow()
     // Gleichmäßiges Ausklingen: nach 100 ms 75 %, 200 ms 50 %, 300 ms 25 % (noch gut sichtbar), 400 ms aus
     const double t = (now - midiGlowStartMs) / kGlowFadeMs;
     midiGlow = t >= 1.0 ? 0.0f : midiGlowPeak * (float) (1.0 - t);
+    if (panelOpen())
+        return;                                   // Tafel offen: nichts zeichnen (siehe paintMidiGlow)
     if (midiGlow != before)
         repaint (midiGlowArea());                 // nur der schmale Streifen, und nur solange er sich ändert
 }
 
 void MaermelAudioProcessorEditor::paintMidiGlow (juce::Graphics& g) const
 {
-    if (midiGlow <= 0.0f)
+    // Nicht über About-Box und Loading notes: Beide decken das Fenster ganz ab, paintOverChildren zeichnet aber über
+    // alle Kinder – das Leuchten schien sonst mitten durch die Tafel (seit 1.0.4)
+    if (midiGlow <= 0.0f || panelOpen())
         return;
     // Rot wie die Mini-LEDs; in der Mitte am hellsten, zu den Enden weich auslaufend (wie in der Vorschau)
     const juce::Colour red (255, 70, 55);
@@ -1088,6 +1108,7 @@ void MaermelAudioProcessorEditor::applyScale()
     const float scale = hostScale * userScale;
     // Punktmatrix: Ausgleich bei Größen mit Bruchteil (125 %, 150 %), damit sie nicht dunkler wirkt
     DotText::fractionalScale = std::abs (scale - std::round (scale)) > 0.01f;
+    clearTextWidthCache();   // sicherheitshalber neu messen (Breiten sind in logischen Punkten, kosten wenig)
     AudioProcessorEditor::setScaleFactor (scale);   // skaliert alles, Positionen bleiben gleich
     repaint();
 }

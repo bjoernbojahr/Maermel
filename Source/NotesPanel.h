@@ -12,6 +12,8 @@
 
 #include <JuceHeader.h>
 
+#include <functional>
+
 class NotesPanel : public juce::Component
 {
 public:
