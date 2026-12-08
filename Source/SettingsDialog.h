@@ -39,6 +39,12 @@ public:
     // diese Konstante, damit sie nicht auseinanderlaufen können.
     static constexpr bool kBlueBackgroundDefault = true;
 
+    // Bedienung mit Maus oder Trackpad: an = alle Regler mit demselben langen Regelweg (250 Pixel, wie bis 1.0.5),
+    // aus = Fader folgen der Maus 1:1, Drehknöpfe kürzer (Standard seit 1.0.6). Global gespeichert, gilt für alle
+    // Instanzen. Standard steht nur hier – Editor und Einstellungsdialog lesen beide diese Konstante.
+    static constexpr const char* kSameDragDistanceKey = "sameDragDistance";
+    static constexpr bool kSameDragDistanceDefault = false;
+
     // Fenstergröße: global gespeichert, gilt für alle Instanzen
     static constexpr const char* kGuiScaleKey = "guiScale";
     static constexpr float kGuiScales[] = { 1.0f, 1.25f, 1.5f, 2.0f };
@@ -81,6 +87,10 @@ private:
     juce::TextButton libraryButton, closeButton { "Done" };
     juce::ToggleButton stepWithinFolder;
     juce::ToggleButton copyExsSamples;     // beim Speichern eines EXS-Instruments Samples kopieren
+
+    // Bedienung mit Maus oder Trackpad (global gespeichert)
+    juce::Label mouseTitle, mouseHint;
+    juce::ToggleButton sameDragDistance;
 
     // Externer Editor (Pfad global gespeichert) und Live-Edit (nur diese Instanz, nicht gespeichert)
     juce::Label editorTitle, editorPath;
