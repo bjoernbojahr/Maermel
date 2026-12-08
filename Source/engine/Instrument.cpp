@@ -15,6 +15,7 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <string>
 #include <utility>
 
 namespace maermel
@@ -26,6 +27,25 @@ std::string directoryOf (const std::string& path)
 {
     const auto slash = path.find_last_of (kPathSeparators);
     return slash == std::string::npos ? std::string() : path.substr (0, slash + 1);
+}
+
+// true, wenn path auf extension endet (z. B. ".flac"), Groß-/Kleinschreibung egal. Einfache Schleife über die
+// letzten Zeichen statt einer Bibliotheksfunktion, damit es ohne Locale-Abhängigkeit überall gleich arbeitet.
+bool hasExtension (const std::string& path, const char* extension)
+{
+    const size_t length = std::char_traits<char>::length (extension);
+    if (path.size() < length)
+        return false;
+    const size_t start = path.size() - length;
+    for (size_t i = 0; i < length; ++i)
+    {
+        char c = path[start + i];
+        if (c >= 'A' && c <= 'Z')
+            c = (char) (c - 'A' + 'a');
+        if (c != extension[i])
+            return false;
+    }
+    return true;
 }
 
 std::string regionName (const PlayableRegion& r)
@@ -330,6 +350,13 @@ std::unique_ptr<Instrument> buildInstrument (const ParsedInstrument& parsed, con
             {
                 missing.insert (fullPath);
                 inst->warnings.push_back ("Sample '" + region.samplePath + "': " + error);
+
+                // FLAC/OGG (nur an der Endung erkannt): für die eigene rote Meldung mitzählen. Der Text in den
+                // Loading notes bleibt wie bei jeder nicht lesbaren Datei ("Not a WAV or AIFF file ...").
+                if (hasExtension (fullPath, ".flac"))
+                    ++inst->flacSamples;
+                else if (hasExtension (fullPath, ".ogg"))
+                    ++inst->oggSamples;
             }
         }
 
