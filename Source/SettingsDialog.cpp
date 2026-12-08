@@ -110,6 +110,29 @@ SettingsComponent::SettingsComponent (MaermelAudioProcessor& p)
     addAndMakeVisible (copyExsSamples);
     copyExsSamples.setEnabled (showExs.getToggleState());   // nur sinnvoll, wenn EXS-Instrumente angezeigt werden
 
+    // --- Bedienung mit Maus oder Trackpad ---
+    mouseTitle.setText ("Mouse and trackpad", juce::dontSendNotification);
+    mouseTitle.setFont (juce::Font (juce::FontOptions (15.0f, juce::Font::bold)));
+    addAndMakeVisible (mouseTitle);
+
+    sameDragDistance.setButtonText ("Same drag distance for all controls (well suited for fine-tuning with a trackpad)");
+    sameDragDistance.setToggleState (settings.getBoolValue (kSameDragDistanceKey, kSameDragDistanceDefault),
+                                     juce::dontSendNotification);
+    sameDragDistance.onClick = [this]
+    {
+        // Wirkt sofort: Der Regelweg wird bei jedem Beginn des Ziehens neu gelesen (PluginEditor.cpp)
+        settings.setValue (kSameDragDistanceKey, sameDragDistance.getToggleState());
+        settings.saveIfNeeded();
+    };
+    addAndMakeVisible (sameDragDistance);
+
+    mouseHint.setText ("Off: faders follow the mouse pointer, knobs respond like in most other plug-ins. "
+                       "On: every control needs the same long drag, as up to version 1.0.5.",
+                       juce::dontSendNotification);
+    mouseHint.setColour (juce::Label::textColourId, juce::Colours::lightgrey);
+    mouseHint.setFont (juce::Font (juce::FontOptions (12.0f)));
+    addAndMakeVisible (mouseHint);
+
     // --- Externer Editor und Live-Edit ---
     editorTitle.setText ("External editor (edit SFZ)", juce::dontSendNotification);
     editorTitle.setFont (juce::Font (juce::FontOptions (15.0f, juce::Font::bold)));
@@ -727,7 +750,13 @@ void SettingsComponent::resized()
     }
     sectionGap();
 
-    // 4. Externer Editor und Live-Edit
+    // 4. Bedienung mit Maus oder Trackpad
+    mouseTitle.setBounds (area.removeFromTop (22));
+    sameDragDistance.setBounds (area.removeFromTop (24));
+    mouseHint.setBounds (area.removeFromTop (30));
+    sectionGap();
+
+    // 5. Externer Editor und Live-Edit
     editorTitle.setBounds (area.removeFromTop (22));
     {
         auto row = area.removeFromTop (26);
@@ -738,7 +767,7 @@ void SettingsComponent::resized()
     liveEdit.setBounds (area.removeFromTop (24));
     sectionGap();
 
-    // 5. Logfile
+    // 6. Logfile
     logTitle.setBounds (area.removeFromTop (22));
     {
         auto row = area.removeFromTop (26);
