@@ -2339,7 +2339,11 @@ void MaermelAudioProcessor::loadInstrumentNow (const juce::File& file)
     // Fehlende Samples: rote Meldung im Display (Einzelheiten im Logfile)
     if (instrument->missingSamples > 0)
     {
+        // Zuerst die Angaben für den Text setzen, dann den Zähler erhöhen: Der Editor liest den Text erst, wenn er
+        // den neuen Zählerstand sieht.
         noSamplesLoaded = (instrument->sampleCount == 0);
+        flacSamplesMissing = instrument->flacSamples;
+        oggSamplesMissing = instrument->oggSamples;
         ++missingSamplesAlert;
     }
 
@@ -2356,7 +2360,8 @@ void MaermelAudioProcessor::loadInstrumentNow (const juce::File& file)
         // zusammen, zeigt er die letzte – hier gewinnt deshalb ebenfalls die letzte Zuweisung.
         juce::String alert;
         if (instrument->missingSamples > 0)
-            alert = (instrument->sampleCount == 0) ? "NO SAMPLES !!" : "MISSING SAMPLES !!";
+            alert = missingSamplesAlertText (instrument->flacSamples, instrument->oggSamples,
+                                             instrument->sampleCount == 0);
         if (instrument->fileMissing)
             alert = file.hasFileExtension ("exs") ? "NO EXS !!" : "NO SFZ !!";
         if (instrument->notEnoughMemory)
@@ -2510,6 +2515,11 @@ juce::String MaermelAudioProcessor::getInstrumentName() const
 {
     const juce::ScopedLock sl (infoLock);
     return instrumentName;
+}
+
+juce::String MaermelAudioProcessor::getMissingSamplesAlertText() const
+{
+    return missingSamplesAlertText (flacSamplesMissing.load(), oggSamplesMissing.load(), noSamplesLoaded.load());
 }
 
 juce::String MaermelAudioProcessor::getInstrumentInfo() const
