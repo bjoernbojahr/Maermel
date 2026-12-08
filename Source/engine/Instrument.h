@@ -50,6 +50,11 @@ struct Instrument
     std::vector<std::string> ignoredOpcodes;
     int sampleCount = 0;
     int missingSamples = 0;
+    // Davon Samples im FLAC- bzw. OGG-Format (erkannt nur an der Endung .flac bzw. .ogg). Märmel kann diese Formate
+    // (noch) nicht lesen; sie zählen wie fehlende Samples mit, bekommen aber eine eigene rote Meldung, damit man
+    // sofort sieht, dass die Dateien da sind und nur das Format fehlt.
+    int flacSamples = 0;
+    int oggSamples = 0;
     int correctedRegions = 0;
     size_t sampleMemoryBytes = 0;
     uint64_t estimatedBytes = 0;                 // vor dem Laden geschätzter Speicherbedarf der Samples
