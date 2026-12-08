@@ -277,7 +277,18 @@ MaermelAudioProcessorEditor::MaermelAudioProcessorEditor (MaermelAudioProcessor&
         else
             showStatusIfUser (crush, [this] { return fxStatusText(); });
     };
-    crush.onDragStart = [this] { showStatus (fxStatusText()); };
+    // Eigene Statusanzeige beim Anfassen (LO-FI … bzw. CHORUS …). Hinten anhängen statt ersetzen: onDragStart setzt
+    // aus addKnob schon den Regelweg (Einstellung „Mouse and trackpad“) und die allgemeine Anzeige – würde es hier
+    // ersetzt, hätte dieser Knopf immer den alten Regelweg. Die allgemeine Anzeige wird sofort überschrieben.
+    {
+        auto previous = crush.onDragStart;
+        crush.onDragStart = [this, previous]
+        {
+            if (previous)
+                previous();
+            showStatus (fxStatusText());
+        };
+    }
 
     // WHEEL LFO der Amp-Sektion: Modulationsrad-Anteil für LFO-Volume und LFO-Pan (wie in Pitch und Filter)
     addKnob (wheelAmp, "wheelamp", "AMP WHEEL LFO", 856.0f, kKnobLow, 17.0f);
@@ -426,7 +437,9 @@ void MaermelAudioProcessorEditor::attachSlider (juce::Slider& s, const juce::Str
     addAndMakeVisible (s);
     sliderAttachments.push_back (std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (audioProcessor.parameters, id, s));
 
-    // Doppelklick: zurück auf den Standardwert des Parameters
+    // Doppelklick: zurück auf den Standardwert des Parameters. JUCE belegt dabei auch Alt-Klick (Mac: Option-Klick)
+    // mit dem Zurücksetzen. Ebenfalls von JUCE voreingestellt: Ziehen mit gedrückter Befehlstaste (Windows: Strg)
+    // schaltet in den Geschwindigkeitsmodus – langsame Bewegungen ändern den Wert nur wenig (feines Einstellen).
     if (auto* param = audioProcessor.parameters.getParameter (id))
         s.setDoubleClickReturnValue (true, param->convertFrom0to1 (param->getDefaultValue()));
 
@@ -448,6 +461,53 @@ void MaermelAudioProcessorEditor::attachSlider (juce::Slider& s, const juce::Str
     };
 }
 
+namespace
+{
+// Regelweg beim Ziehen (Pixel Mausweg für den ganzen Wertebereich), siehe Einstellung „Mouse and trackpad“.
+// Option an („Same drag distance for all controls“): alle Regler 250 Pixel – der Standardwert von JUCE, so wie
+// Märmel bis 1.0.5 reagierte; auf dem Trackpad angenehm fein.
+// Option aus (Standard seit 1.0.6): Fader folgen der Maus 1:1, Drehknöpfe kürzer wie in den meisten Plug-ins,
+// Cutoff etwas länger als die übrigen Knöpfe, weil er einen sehr großen Bereich überstreicht und oft fein
+// nachgestellt wird.
+constexpr int kSameDragDistance = 250;
+constexpr int kKnobDragDistance = 140;
+constexpr int kCutoffDragDistance = 200;
+
+// Strecke, auf der JUCE den Griff eines Faders zeichnet: Abstand zwischen der Griffposition beim kleinsten und beim
+// größten Wert. Wird bei JUCE abgefragt statt selbst ausgerechnet – so stimmt sie immer, unabhängig von
+// Kappenradius, LookAndFeel und Fenstergröße (alles in logischen Punkten). Mit diesem Regelweg bleibt der Griff
+// beim Ziehen unter dem Zeiger.
+int faderTravel (juce::Slider& s)
+{
+    const double travel = std::abs ((double) s.getPositionOfValue (s.getMaximum())
+                                    - (double) s.getPositionOfValue (s.getMinimum()));
+    return juce::jmax (1, juce::roundToInt (travel));
+}
+
+// Wichtig: Wer später onDragStart eines Reglers neu setzt, muss den bisherigen Inhalt aufrufen (anhängen statt
+// ersetzen), sonst geht der Regelweg verloren – siehe LO-FI/CHORUS-Knopf.
+// Setzt den Regelweg jedes Mal, wenn das Ziehen beginnt. So wirkt eine Änderung der Einstellung sofort (auch in
+// anderen offenen Märmel-Fenstern), und der Fader-Weg passt immer zur aktuellen Geometrie. Hängt sich vor den
+// bisherigen onDragStart (Statusanzeige aus attachSlider).
+// distanceWhenOff: Regelweg bei ausgeschalteter Option; 0 = Fader (Weg 1:1 über faderTravel).
+void setDragDistanceOnDrag (juce::Slider& s, juce::PropertiesFile& settings, int distanceWhenOff)
+{
+    auto previous = s.onDragStart;
+    s.onDragStart = [&s, &settings, distanceWhenOff, previous]
+    {
+        const bool same = settings.getBoolValue (SettingsComponent::kSameDragDistanceKey,
+                                                 SettingsComponent::kSameDragDistanceDefault);
+        int distance = kSameDragDistance;
+        if (! same)
+            distance = (distanceWhenOff > 0) ? distanceWhenOff : faderTravel (s);
+        s.setMouseDragSensitivity (distance);
+
+        if (previous)
+            previous();
+    };
+}
+} // namespace
+
 void MaermelAudioProcessorEditor::addKnob (juce::Slider& s, const juce::String& id, const juce::String& displayName,
                                            float cx, float cy, float radius)
 {
@@ -456,6 +516,7 @@ void MaermelAudioProcessorEditor::addKnob (juce::Slider& s, const juce::String& 
     const float side = 2.0f * (radius + 7.0f);
     s.setBounds (juce::Rectangle<float> (side, side).withCentre ({ cx, cy }).toNearestInt());
     attachSlider (s, id, displayName);
+    setDragDistanceOnDrag (s, library->getSettings(), (&s == &cutoff) ? kCutoffDragDistance : kKnobDragDistance);
 }
 
 void MaermelAudioProcessorEditor::addVFader (juce::Slider& s, const juce::String& id, const juce::String& displayName,
@@ -466,6 +527,7 @@ void MaermelAudioProcessorEditor::addVFader (juce::Slider& s, const juce::String
     s.getProperties().set ("bipolar", bipolar);
     s.setBounds (juce::roundToInt (cx - 20.0f), juce::roundToInt (y0), 40, juce::roundToInt (y1 - y0));
     attachSlider (s, id, displayName);
+    setDragDistanceOnDrag (s, library->getSettings(), 0);   // 0 = Fader: der Maus 1:1 folgen
 }
 
 void MaermelAudioProcessorEditor::addHFader (juce::Slider& s, const juce::String& id, const juce::String& displayName,
@@ -478,6 +540,7 @@ void MaermelAudioProcessorEditor::addHFader (juce::Slider& s, const juce::String
     const int h = compact ? 24 : 30;
     s.setBounds (juce::roundToInt (x0), juce::roundToInt (cy) - h / 2, juce::roundToInt (x1 - x0), h);
     attachSlider (s, id, displayName);
+    setDragDistanceOnDrag (s, library->getSettings(), 0);   // 0 = Fader: der Maus 1:1 folgen
 }
 
 void MaermelAudioProcessorEditor::placeButton (juce::Button& b, juce::Rectangle<float> key)
@@ -670,7 +733,7 @@ void MaermelAudioProcessorEditor::timerCallback()
     if (missingAlert != shownMissingAlert)
     {
         shownMissingAlert = missingAlert;
-        showAlert (audioProcessor.wereNoSamplesLoaded() ? "NO SAMPLES !!" : "MISSING SAMPLES !!");
+        showAlert (audioProcessor.getMissingSamplesAlertText());   // auch "NO FLAC SUPPORT !!" / "NO OGG SUPPORT !!"
     }
     // SFZ-/EXS-Datei nicht gefunden (z. B. gelöscht, die Liste war noch nicht neu aufgebaut); Klick aufs Display
     // zeigt wie bei fehlenden Samples die Loading notes
@@ -899,7 +962,7 @@ void MaermelAudioProcessorEditor::toggleSettings()
     settingsViewport->setScrollBarsShown (true, false);
     addAndMakeVisible (*settingsViewport);
     settingsViewport->setBounds (getLocalBounds().withTrimmedTop (52).reduced (10, 0).withTrimmedBottom (8));
-    settingsPanel->setSize (settingsViewport->getWidth() - settingsViewport->getScrollBarThickness(), 870);
+    settingsPanel->setSize (settingsViewport->getWidth() - settingsViewport->getScrollBarThickness(), 960);
     settingsViewport->setViewedComponent (settingsPanel.get(), false);
 }
 
