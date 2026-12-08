@@ -88,9 +88,21 @@ public:
     int getInstrumentVersion() const noexcept           { return instrumentVersion.load(); }
 
     // Fehlende Samples beim letzten Laden: Zähler steigt bei jedem Laden mit fehlenden Samples (für die rote
-    // Meldung im Display); noSamplesLoaded = kein einziges Sample gefunden
+    // Meldung im Display). Den Text liefert getMissingSamplesAlertText (eine Stelle für Display und Loading notes).
     int getMissingSamplesAlert() const noexcept         { return missingSamplesAlert.load(); }
-    bool wereNoSamplesLoaded() const noexcept            { return noSamplesLoaded.load(); }
+    juce::String getMissingSamplesAlertText() const;
+
+    // Text der roten Meldung bei fehlenden Samples. Reihenfolge: FLAC vor OGG vor "Datei fehlt" – die Formate sind
+    // die genauere Ursache. Kommen mehrere Gründe zusammen, stehen alle Einzelheiten in den Loading notes.
+    // Höchstens 18 Zeichen, damit es in jeder Fenstergröße ins Display passt.
+    static const char* missingSamplesAlertText (int flacSamples, int oggSamples, bool noSamplesLoaded) noexcept
+    {
+        if (flacSamples > 0)
+            return "NO FLAC SUPPORT !!";
+        if (oggSamples > 0)
+            return "NO OGG SUPPORT !!";
+        return noSamplesLoaded ? "NO SAMPLES !!" : "MISSING SAMPLES !!";
+    }
     // Zähler: Instrument zu groß für den Arbeitsspeicher, nicht geladen (rote Meldung im Display)
     int getMemoryAlert() const noexcept                  { return memoryAlert.load(); }
     // Rechtsklick-Menü „All Notes Off“: alle Noten loslassen, Sustain-Pedal aus (im nächsten Audio-Block)
@@ -339,6 +351,7 @@ private:
     std::atomic<int> instrumentVersion { 0 };
     std::atomic<int> missingSamplesAlert { 0 };
     std::atomic<bool> noSamplesLoaded { false };
+    std::atomic<int> flacSamplesMissing { 0 }, oggSamplesMissing { 0 };   // für den Text der roten Meldung
     std::atomic<int> memoryAlert { 0 };
     std::atomic<int> missingFileAlert { 0 };
     std::atomic<bool> missingFileExs { false };
