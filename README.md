@@ -2,17 +2,34 @@
 
 <img width="1032" height="505" alt="Image" src="https://github.com/user-attachments/assets/c4e4c3a6-0b7d-49eb-8e89-03f09a1a9fce" />
 
-Märmel is a compact, RAM-based, stage-ready software sampler for SFZ instruments with uncompressed WAV and AIFF samples. Its user interface is simple, with only a few controls, yet it offers a great-sounding filter with drive and a set of modulation options that you can reach quickly - even during a live performance - to shape the sound with just a few clicks. And if you're into chip music or classic video game sounds: with KeyShift and Lo-Fi, you can bend even the highest-quality samples in that direction.
+Märmel is a compact sample player for SFZ instruments with WAV and AIFF samples, combined with a fixed sound structure inspired by simple analog synthesizers. But does the world really need another sampler?
 
-Instruments are selected from a clear list that mirrors a freely configurable folder structure on your hard drive, which makes organizing your instruments very easy.
+Well, I needed one! There are samplers that can do almost anything, with disk streaming, scripting and endless modulation options. And there are very simple samplers that just play back a few samples, but are rarely designed with live use in a classic keyboard setup in mind.
 
-Märmel uses little CPU, is written entirely in native C++, has a scalable user interface and runs on macOS 10.11 and Windows 10 and later. The signed and notarized binaries are available on the [Releases page](../../releases). A Linux version (VST3 and LV2) is now available as well.
+I wanted something in between: a flexible sampler for short multisamples that I can operate with just a few moves in dim stage light. All controls on one scalable screen, from a small laptop display to a large studio monitor, with fixed modulation routings you can find right away. No modulation matrix, no text files just to make velocity affect the filter, and no user interface I'd have to script myself first. But velocity splits, layers, round robins and keyswitches from the SFZ file should still work.
 
-Of course, Märmel respects your privacy: it does not collect any personal data, and there are no "call home" functions, no installation manager or anything similar. It loads your SFZ instruments and turns them into a playable instrument within seconds. That's all.
+And that's exactly where Märmel shines: short multisamples, some of them smaller than 1 MB, really come alive through filter, drive, variable sample start and modulation - via velocity, mod wheel and aftertouch. And if you're into chip music or classic video game sounds, KeyShift and Lo-Fi let you bend even high-quality samples in that direction.
 
-A small factory library with more than 150 instruments is available as a separate download on the [Releases page](../../releases). Its short samples show off the sampler's sound and modulation capabilities. Unzip the sounds into any folder, open Märmel in your DAW and select this folder with the PATH button. Märmel updates its instrument list, and you're ready to play.
+More than 150 of my favorite instruments are available as a separate download on the [Releases page](../../releases). You're free to use them in commercial productions, too. Unzip them into any folder, open Märmel in your DAW and select that folder with the PATH button - and you're ready to play.
 
-For me, this is a dream come true. I wrote the first routines more than 20 years ago in THINK Pascal, and over the years I kept moving the project forward with various versions of Visual C++, Xcode and JUCE. I gave up on the project several times because it was too big to handle on my own. Only with the help of Claude (Anthropic), who wrote most of the new code, was it finally completed - and implemented better than I could have done on my own. And that's why you can try it out now, too.
+My personal use case: in the studio, I play a sound that I want to use live. I sample a handful of notes, loop and map them with my usual tools, and copy the result to my stage computer. Done.
+
+Märmel is lean by design:
+
+- small downloads for macOS (10.11 and later), Windows (10 and later) and Linux (x86_64, e.g. Ubuntu 22.04 or newer) - see the [Releases page](../../releases)
+- signed binaries for macOS (notarized) and Windows
+- low CPU usage, all samples in RAM
+- instruments in a simple folder structure that you organize however you like
+- an open format (SFZ) - you always have access to every single sample
+- no copy protection, no ads, no installation managers, no "call home" and certainly no collecting of personal data
+
+The first routines for this project were written more than 20 years ago on a classic Mac. Since then, I've given up on it several times and started over, because platforms and standards kept changing. Only with Claude (Anthropic) did I clean up the old code, fix lots of bugs and finally finish Märmel - as open source with readable code. On my own, I wouldn't be there yet.
+
+There are surely a thousand things Märmel can't do. But this one thing, I think, it does really well.
+
+So, with that: Welcome to Märmel!
+
+
 
 
 Technical overview of the source code (in German): see `inhalt.md`.
