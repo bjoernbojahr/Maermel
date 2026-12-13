@@ -300,10 +300,13 @@ bool Parser::parse (const uint8_t* data, size_t size, Instrument& out, std::stri
 
         const size_t chunkSize = (size_t) dataSize + 84;
 
-        // 0x0B an Offset 12 = von Logic als gelöscht markiertes Objekt.
-        // Es wird trotzdem eingelesen und nur markiert, sonst verschieben sich
+        // 0x0B im unteren Byte des Felds an Offset 12 = von Logic als gelöscht markiertes Objekt.
+        // Neuere Logic-Versionen setzen zusätzlich Bits in den oberen Bytes (gesehen: 0xC000000B bei
+        // Zonen, 0x4000000B bei einer Gruppe), deshalb nur das untere Byte vergleichen. Bis 1.0.6
+        // wurde der ganze Wert mit 0x0B verglichen; gelöschte Zonen solcher Dateien klangen mit.
+        // Das Objekt wird trotzdem eingelesen und nur markiert, sonst verschieben sich
         // die Indizes aller folgenden Gruppen bzw. Samples.
-        const bool deleted = r.s32 (pos + 12) == 0x0B;
+        const bool deleted = (r.s32 (pos + 12) & 0xFF) == 0x0B;
 
         const ChunkKind kind = out.usedSignatureTypes ? kindFromSignature (r.s32 (pos))
                                                       : kindFromPosition (index, out);
