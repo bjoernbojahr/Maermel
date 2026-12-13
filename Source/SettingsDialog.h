@@ -112,6 +112,7 @@ private:
     };
     juce::Label velocityTitle, velocityHint;
     juce::Slider velocityCurve;
+    juce::Label aftertouchTitle;   // eigene Überschrift, damit die Option nicht unter der Velocity-Kurve untergeht
     juce::ToggleButton aftertouchAsWheel;
     CurveView curveView;
     juce::Label midiTitle, midiHint;
