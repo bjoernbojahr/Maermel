@@ -295,7 +295,11 @@ SettingsComponent::SettingsComponent (MaermelAudioProcessor& p)
     };
     addAndMakeVisible (velocityCurve);
 
-    // Aftertouch wie Modulationsrad (global, je nach Keyboard; Standard: an)
+    // --- Aftertouch wie Modulationsrad (global, je nach Keyboard; Standard: an) ---
+    // Eigener Abschnitt mit Überschrift: direkt unter der Velocity-Kurve wurde die Option leicht übersehen.
+    aftertouchTitle.setText ("Aftertouch", juce::dontSendNotification);
+    aftertouchTitle.setFont (juce::Font (juce::FontOptions (15.0f, juce::Font::bold)));
+    addAndMakeVisible (aftertouchTitle);
     aftertouchAsWheel.setButtonText ("Aftertouch acts like the modulation wheel (turn off for keyboards that send aftertouch too easily)");
     aftertouchAsWheel.setToggleState (settings.getBoolValue ("aftertouchAsWheel", true), juce::dontSendNotification);
     aftertouchAsWheel.onClick = [this]
@@ -724,6 +728,10 @@ void SettingsComponent::resized()
         velocityHint.setBounds (block.removeFromTop (34));
         velocityCurve.setBounds (block.removeFromTop (26).withWidth (360));
     }
+    sectionGap();
+
+    // Aftertouch: eigener Abschnitt mit Überschrift
+    aftertouchTitle.setBounds (area.removeFromTop (22));
     aftertouchAsWheel.setBounds (area.removeFromTop (24));
     sectionGap();
 
