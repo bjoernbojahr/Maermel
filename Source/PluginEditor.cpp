@@ -656,6 +656,17 @@ void MaermelAudioProcessorEditor::timerCallback()
         shownChorus = audioProcessor.isChorusMode();
         fxButton.setButtonText (shownChorus ? "CHORUS" : "LO-FI");
     }
+
+    // LO-FI/CHORUS-Taster leuchtet blau, solange der Effekt wirkt (Anteil > 0) – so sieht man, dass hier etwas aktiv ist
+    // und umgeschaltet werden kann. Der Taster schaltet seinen Zustand beim Klicken nicht selbst um; der Toggle-Zustand
+    // dient nur der Anzeige. Neu gezeichnet wird nur beim Wechsel, nicht bei jeder Bewegung des Drehknopfs.
+    // Gilt auch nach Presets, Projekt-Laden, Automation und nach dem Umschalten (das den Anteil auf 0 setzt).
+    if (auto* amount = audioProcessor.parameters.getParameter (maermel::ids::lofi))
+    {
+        const bool fxActive = amount->getValue() > 0.0f;
+        if (fxButton.getToggleState() != fxActive)
+            fxButton.setToggleState (fxActive, juce::dontSendNotification);
+    }
     const int version = audioProcessor.getInstrumentVersion();
     const int ks = audioProcessor.getActiveKeyswitch();
 
@@ -962,7 +973,8 @@ void MaermelAudioProcessorEditor::toggleSettings()
     settingsViewport->setScrollBarsShown (true, false);
     addAndMakeVisible (*settingsViewport);
     settingsViewport->setBounds (getLocalBounds().withTrimmedTop (52).reduced (10, 0).withTrimmedBottom (8));
-    settingsPanel->setSize (settingsViewport->getWidth() - settingsViewport->getScrollBarThickness(), 960);
+    // Höhe: alle Abschnitte aus SettingsComponent::resized plus etwas Rand unten (seit 1.0.7 +36 für den Aftertouch-Abschnitt)
+    settingsPanel->setSize (settingsViewport->getWidth() - settingsViewport->getScrollBarThickness(), 996);
     settingsViewport->setViewedComponent (settingsPanel.get(), false);
 }
 
