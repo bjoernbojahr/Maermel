@@ -2,7 +2,7 @@
 
 <img width="1032" height="505" alt="Image" src="https://github.com/user-attachments/assets/c4e4c3a6-0b7d-49eb-8e89-03f09a1a9fce" />
 
-Märmel is a compact sample player for SFZ instruments with WAV and AIFF samples, combined with a fixed sound structure inspired by simple analog synthesizers. But does the world really need another sampler?
+Märmel is a compact sample player for SFZ instruments, combined with a fixed sound structure inspired by simple analog synthesizers. But does the world really need another sampler?
 
 Well, I needed one! There are samplers that can do almost anything, with disk streaming, scripting and endless modulation options. And there are very simple samplers that just play back a few samples, but are rarely designed with live use in a classic keyboard setup in mind.
 
@@ -19,8 +19,10 @@ Märmel is lean by design:
 - small downloads for macOS (10.11 and later), Windows (10 and later) and Linux (x86_64, e.g. Ubuntu 22.04 or newer) - see the [Releases page](../../releases)
 - signed binaries for macOS (notarized) and Windows
 - low CPU usage, all samples in RAM
+- value ranges and modulation depths tuned for live playing
 - instruments in a simple folder structure that you organize however you like
 - an open format (SFZ) - you always have access to every single sample
+- supports uncompressed WAV and AIFF files
 - no copy protection, no ads, no installation managers, no "call home" and certainly no collecting of personal data
 
 The first routines for this project were written more than 20 years ago on a classic Mac. Since then, I've given up on it several times and started over, because platforms and standards kept changing. Only with Claude (Anthropic) did I clean up the old code, fix lots of bugs and finally finish Märmel - as open source with readable code. On my own, I wouldn't be there yet.
@@ -30,6 +32,7 @@ There are surely a thousand things Märmel can't do. But this one thing, I think
 So, with that: Welcome to Märmel!
 
 
+  
 
 
 Technical overview of the source code (in German): see `inhalt.md`.
