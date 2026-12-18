@@ -50,6 +50,7 @@
 
 #include "Envelope.h"
 #include "Filter.h"
+#include "FilterBank4.h"
 #include "Lfo.h"
 #include "Instrument.h"
 #include "chorus/AnalogChorus.h"
@@ -69,7 +70,7 @@ class Synth
 public:
     enum class VoiceMode { Legato, Mono, Poly };
 
-    // Stimmenzahl = Anzahl gleichzeitig klingender NOTEN (seit 19.10.2026; vorher Samples). Eine Note kann aus
+    // Stimmenzahl = Anzahl gleichzeitig klingender NOTEN (früher: Samples). Eine Note kann aus
     // mehreren Samples bestehen (Layer, Split-Stereo); Release-Samples einer Note zählen zusammen als eine Note.
     static constexpr int maxPolyphony  = 64;    // höchste wählbare Stimmenzahl (Noten)
     static constexpr int monoNoteLimit = 16;    // MON/LEG: Noten inklusive ausklingender Release-Samples
@@ -136,7 +137,7 @@ public:
     //   dazu Filter vor und nach der Reduzierung sowie Emphasis (siehe applyCrush)
     void setCrush (float amount) noexcept;   // Anteil 0 … 100 des gewählten Effekts (Lo-Fi oder Chorus), s. setFxMode
 
-    // Effekt hinter der Stimmensumme: Lo-Fi ODER Chorus (seit 26.10.2026). Es rechnet immer höchstens einer.
+    // Effekt hinter der Stimmensumme: Lo-Fi ODER Chorus. Es rechnet immer höchstens einer.
     // Beim Umschalten wird der laufende Effekt erst ausgeblendet (Lo-Fi über seine Glättung, Chorus über seinen
     // Effektanteil), danach gilt der neue – er beginnt bei 0 und blendet auf den Anteil ein. Bei 0 % pausieren beide.
     enum class FxMode { LoFi = 0, Chorus = 1 };
@@ -207,7 +208,7 @@ public:
     void setWheelAmounts (float pitch, float filter, float amp = 0.0f) noexcept { wheelPitch = pitch; wheelFilter = filter; wheelAmp = amp; }
     void modWheel (int value) noexcept            { modWheelTarget = toUnit (value); }
 
-    // Aftertouch wirkt wie das Modulationsrad, aber je Stimme (seit 25.10.2026): Jede Stimme nimmt den größten Wert
+    // Aftertouch wirkt wie das Modulationsrad, aber je Stimme: Jede Stimme nimmt den größten Wert
     // aus Modulationsrad, Kanal-Aftertouch ihres MIDI-Kanals und polyphonem Aftertouch ihrer Taste. So stören sich
     // Rad, Kanal- und Poly-Aftertouch nicht; bei MPE (eine Note je Kanal) wirkt der Kanal-Druck nur auf diese Note.
     // Ein Keyboard auf einem Kanal mit Kanal-Aftertouch verhält sich wie bisher (alle Noten gemeinsam).
@@ -296,7 +297,7 @@ private:
     // Regionen einer Note starten; gibt die Anzahl gestarteter Stimmen zurück.
     // glideFromPitch: Tonhöhe, von der aus geglitten wird, oder < 0 für kein Glide.
     // (Legato läuft über retargetMonoVoices: gleiche Stimmen, neue Tonhöhe. Der frühere Legato-Zweig hier mit
-    // übernommener Hüllkurve wurde nicht mehr benutzt und am 23.11.2026 entfernt.)
+    // übernommener Hüllkurve wurde nicht mehr benutzt und ist entfernt.)
     int startNote (int note, int velocity, double glideFromPitch);
     void startVoice (Voice& v, const PlayableRegion& r, int note, int velocity);
     // Legato: die klingenden Stimmen der Mono-Note auf eine neue Note umstellen – gleiches Sample an gleicher
@@ -324,12 +325,23 @@ private:
     bool anyRegionOnKey (int note) const noexcept;
     float nextRandom() noexcept;
     double playbackStep (double cents, double fileSampleRate) const noexcept;   // Tonhöhe → Abspielschritt
-    bool renderVoice (Voice& v, float* left, float* right, int numSamples);   // false = beendet
+    // Zwischenergebnisse einer Stimme für einen Block von höchstens 16 Samples.
+    // Ablauf je Block in render(): Phase 1 rechnet jede Stimme bis vor das Filter (renderVoicePreFilter),
+    // Phase 2 filtert je vier Kanäle gemeinsam (FilterBank4), Phase 3 mischt alles in den Ausgang.
+    struct VoiceScratch
+    {
+        float preL[16], preR[16];       // nach Drive, vor dem Filter (nach Phase 2: gefiltert)
+        float gain[16];                 // Hüllkurve × Fades je Sample
+        float modL[16], modR[16];       // modGainLeft/Right je Sample (nach dem Weiterzählen)
+        int liveSamples = 0;            // so viele Samples werden gemischt
+        bool stereo = false, filterActive = false;
+    };
+    bool renderVoicePreFilter (Voice& v, VoiceScratch& s, int numSamples);   // false = beendet
     void updateSmoothing (int numSamples) noexcept;
 
-    // Leerlauf (seit 18.10.2026): Klingt seit mindestens kIdleSeconds keine Stimme mehr, entfällt die Stimmen-
+    // Leerlauf: Klingt seit mindestens kIdleSeconds keine Stimme mehr, entfällt die Stimmen-
     // Schleife. Mono-LFO und Reglerglättung laufen unverändert in 16-Sample-Schritten weiter (bitgleich);
-    // Lo-Fi pausiert (seit 21.10.2026) und beginnt beim nächsten Ton frisch.
+    // Lo-Fi pausiert und beginnt beim nächsten Ton frisch.
     static constexpr double kIdleSeconds = 0.1;
     int64_t idleSamples = 0;
     void renderIdle (float* left, float* right, int numSamples) noexcept;
@@ -342,6 +354,10 @@ private:
 
     std::shared_ptr<const Instrument> instrument, outgoing;
     std::array<Voice, voicePoolSize> voices {};
+    // Zwischenspeicher für den Block (fest angelegt, nie im Audio-Thread): ca. 64 KB
+    std::array<VoiceScratch, voicePoolSize> scratch {};
+    std::array<FilterLane, 2 * voicePoolSize> filterLanes {};
+    std::array<bool, voicePoolSize> voiceFinished {};
     Envelope::Params envParams;
     double sampleRate = 44100.0;
 
@@ -368,9 +384,9 @@ private:
     float crushLevels = 0.0f;           // 0 = aus, sonst 2^(Bittiefe-1)
     float crushInverse = 0.0f;          // 1 / crushLevels (Multiplikation statt Division)
     float crushRate = 0.0f;             // Hz, 0 = keine Ratenreduktion (gesetzt in applyCrushAmount bzw. setCrushDirect)
-    // Ratenreduktion in Stufen (seit 21.10.2026): Haltelänge in halben Samples, 0 = aus, 3 = 1½, 4 = 2 … 8 = 4.
+    // Ratenreduktion in Stufen: Haltelänge in halben Samples, 0 = aus, 3 = 1½, 4 = 2 … 8 = 4.
     // Nur ganze oder halbe Haltelängen – dazwischen hält das Sample & Hold unregelmäßig (z. B. 3-3-2-3-2) und
-    // erzeugt schrille, unharmonische Töne (Björns Hörtest: gut klangen genau 2, 2½, 3, 3½ und 4).
+    // erzeugt schrille, unharmonische Töne (im Hörtest klangen genau 2, 2½, 3, 3½ und 4 gut).
     int crushHalfHold = 0;
 
     // Filter: Zielwerte von der Oberfläche und geglättete Werte (in Blöcken von 16 Samples)
@@ -383,7 +399,7 @@ private:
     float filterKeyTrack = 0.0f, filterKeyTrackSmoothed = 0.0f;   // Filter-Keytracking wirkt laufend (geglättet)
     float filterVelocity = 0.0f, filterVelocityCutoff = 0.0f;
     float smoothingCoeff = 0.0f;        // Glättungsfaktor für einen vollen 16-Sample-Block
-    // Je Block einmal für alle Stimmen (seit 23.11.2026, vorher je Stimme): Resonanz- und Drive-Werte.
+    // Je Block einmal für alle Stimmen (früher je Stimme): Resonanz- und Drive-Werte.
     // Neu berechnet nur, wenn sich der geglättete Regler geändert hat (im Ruhezustand also gar nicht).
     Filter::ResonanceInfo blockResonance;
     float blockResonanceFor = -1.0f;    // Reglerwert, für den blockResonance gilt (-1 = noch nicht berechnet)
@@ -458,11 +474,11 @@ private:
     // --- Schalter zum Ausprobieren (Kette: Filter vor → Anhebung → Crush → Absenkung → Filter nach) ---
     // Filter vor Crush (Anti-Aliasing, 0,45 × Crush-Rate)
     static constexpr bool kCrushInputFilter = true;
-    // Filter nach Crush (Rekonstruktion, glättet die Stufen) – Fassung C, im Hörtest bestätigt 04.10.2026
+    // Filter nach Crush (Rekonstruktion, glättet die Stufen) – Fassung C, im Hörtest bestätigt
     static constexpr bool kCrushOutputFilter = true;
     // Emphasis: 0 = aus, 1 = klassisch 50/15 µs (wie CD), 2 = mit der Crush-Rate mitwandernd
     // (Anhebung immer im oberen Teil des verbleibenden Frequenzbereichs)
-    static constexpr int kCrushEmphasis = 2;   // mitwandernd – im Hörtest gewählt 04.10.2026
+    static constexpr int kCrushEmphasis = 2;   // mitwandernd – im Hörtest gewählt
 
     // Lo-Fi-Regler geglättet (wie Cutoff): sonst springen Bittiefe, Rate und Filter bei schnellem Drehen in
     // groben Stufen (je DAW-Block) – hörbar als Knistern

@@ -126,7 +126,7 @@ float Synth::crushBits (float amount) noexcept
 // nächste ganze oder halbe Haltelänge gerundet (1½ … 4). Damit gilt bei 44,1 und 48 kHz dasselbe Teilungs-
 // verhältnis: 44,1 kHz → 29,4 / 22,05 / 17,64 / 14,7 / 12,6 / 11,025 kHz; 48 kHz → 32 / 24 / 19,2 / 16 / 13,7 / 12 kHz.
 //
-// Hohe Sampleraten (seit 19.11.2026): Bei 88,2/96 kHz wird die Haltelänge verdoppelt, bei 176,4/192 kHz
+// Hohe Sampleraten: Bei 88,2/96 kHz wird die Haltelänge verdoppelt, bei 176,4/192 kHz
 // vervierfacht. Vorher galt dort dieselbe Haltelänge wie bei 44,1 kHz – Lo-Fi 100 % ergab bei 96 kHz also 24 kHz
 // statt 12 kHz und war kaum zu hören. Jetzt klingt Lo-Fi bei jeder Samplerate gleich; bei 44,1/48 kHz ändert
 // sich nichts (bitgenau wie bisher). CrushChain zählt in halben Samples und verträgt jede Haltelänge.
@@ -172,7 +172,7 @@ void Synth::applyCrushAmount (float amount) noexcept
 {
     // Wird alle 16 Samples aufgerufen; meist steht der Regler still. Dann sind Bittiefe und Rate dieselben wie
     // beim letzten Mal – das Ergebnis wäre bitgleich, also nichts neu rechnen (spart zwei pow() je Aufruf, im
-    // Leerlauf mit Lo-Fi etwa die Hälfte der Rechenzeit der Engine; seit 04.11.2026).
+    // Leerlauf mit Lo-Fi etwa die Hälfte der Rechenzeit der Engine).
     if (amount == crushAmountApplied)
         return;
     crushAmountApplied = amount;
@@ -343,7 +343,7 @@ Synth::Voice* Synth::allocateVoice()
         if (! v.active())
             return &v;
 
-    // Pool voll: eine ausblendende Stimme sofort beenden – die leiseste (seit 23.11.2026; vorher die älteste).
+    // Pool voll: eine ausblendende Stimme sofort beenden – die leiseste (früher die älteste).
     // Eine gerade erst zum Ausblenden markierte Stimme hat oft noch vollen Pegel; sie abzuschneiden knackt.
     // Bei gleichem Pegel gewinnt die ältere.
     Voice* quietest = nullptr;
@@ -853,7 +853,7 @@ void Synth::noteOn (int note, int velocity, int channel)
     }
 
     // Nach einer Pause (keine Taste gehalten): Mono-LFO – Delay blendet neu ein, die Phase läuft frei weiter
-    // (seit 15.10.2026, Wunsch von Björn: Modulation unabhängig vom Anschlag). Env Mode startet den Durchgang neu.
+    // (Modulation bewusst unabhängig vom Anschlag). Env Mode startet den Durchgang neu.
     if (heldCount == 0 && ! pedalDown)
     {
         if (monoLfoParams.envMode)
@@ -1059,7 +1059,7 @@ void Synth::resetControllers()
 // ===========================================================================
 // Wiedergabe
 
-bool Synth::renderVoice (Voice& v, float* left, float* right, int numSamples)
+bool Synth::renderVoicePreFilter (Voice& v, VoiceScratch& s, int numSamples)
 {
     const PlayableRegion& r = *v.region;
     const SampleData& d = *r.sample;
@@ -1126,6 +1126,9 @@ bool Synth::renderVoice (Voice& v, float* left, float* right, int numSamples)
     v.filterL.setType (filterType);
     v.filterR.setType (filterType);
     const bool filterActive = ! v.filterL.isBypassed();
+    s.stereo = channels > 1;
+    s.filterActive = filterActive;
+    s.liveSamples = 0;
     if (filterActive)
     {
         // Cutoff = Ruhezustand; Vel, Vel Env und Env addieren sich (zusammen höchstens ±10 Oktaven)
@@ -1154,7 +1157,7 @@ bool Synth::renderVoice (Voice& v, float* left, float* right, int numSamples)
         // Sample-Wert eines Frames für die Interpolation; im Loop werden die Nachbarn an den Loop-Grenzen umgeleitet.
         // Die Interpolation braucht auch den Nachbarn VOR der aktuellen Position (idx - 1). Steht die Position nach
         // einem Rücksprung auf loopStart, ist dieser Nachbar das Loop-Ende – nicht das Audio vor dem Loop.
-        // (Seit 23.11.2026; vorher wurde loopStart - 1 gelesen. Hörbar bei Single-Cycle-Wellenformen, wo der Loop
+        // (Früher wurde loopStart - 1 gelesen. Hörbar bei Single-Cycle-Wellenformen, wo der Loop
         // nur wenige Samples lang ist: zusätzliche Obertöne in jeder Periode.) Beim ersten Hineinlaufen in den Loop
         // (noch kein Rücksprung) ist loopStart - 1 dagegen richtig.
         // Wird hier eine Bedingung geändert, muss allInside (weiter unten) mitgezogen werden.
@@ -1248,26 +1251,20 @@ bool Synth::renderVoice (Voice& v, float* left, float* right, int numSamples)
                 outR = hermite (frameValue (idx - 1, 1), frameValue (idx, 1), frameValue (idx + 1, 1), frameValue (idx + 2, 1), t);
         }
 
-        // Pro Stimme: Velocity → Drive (2-fach überabgetastet) → Filter. Crush wirkt erst am Ende auf die Summe
-        // aller Stimmen (wie ein Bitcrusher-Effekt hinter dem Sampler), siehe render().
+        // Pro Stimme: Velocity → Drive (2-fach überabgetastet). Filter und Mischen folgen in render()
+        // (Phase 2 und 3). Crush wirkt erst am Ende auf die Summe aller Stimmen, siehe render().
         outL = v.driveL.process (outL * v.velocityGain, driveGain, driveMakeup);
-        if (filterActive)
-            outL = v.filterL.process (outL, Filter::kBassCompensation);
-        if (channels == 1)
-        {
-            outR = outL;                   // Mono-Samples: nur einmal verzerren und filtern
-        }
-        else
-        {
+        if (channels > 1)
             outR = v.driveR.process (outR * v.velocityGain, driveGain, driveMakeup);
-            if (filterActive)
-                outR = v.filterR.process (outR, Filter::kBassCompensation);
-        }
 
         v.modGainLeft += stepLeft;
         v.modGainRight += stepRight;
-        left[i]  += outL * gain * v.gainLeft * v.modGainLeft;
-        right[i] += outR * gain * v.gainRight * v.modGainRight;
+        s.preL[i] = outL;
+        s.preR[i] = outR;              // bei Mono unbenutzt (rechts = gefiltertes links, wie bisher)
+        s.gain[i] = gain;
+        s.modL[i] = v.modGainLeft;
+        s.modR[i] = v.modGainRight;
+        s.liveSamples = i + 1;         // dieses Sample wird gemischt, auch wenn die Stimme danach endet
 
         if (v.glideRemaining > 0)
         {
@@ -1283,7 +1280,7 @@ bool Synth::renderVoice (Voice& v, float* left, float* right, int numSamples)
             v.position -= (double) loopLength;
             v.loopWrapped = true;
             // Schritt größer als der Loop (sehr hoch gespielter, kurzer Loop): ganz in den Loop zurückholen,
-            // sonst liefe die Position davon (26.10.2026, Test mit zufällig veränderten Dateien)
+            // sonst liefe die Position davon (gefunden beim Test mit zufällig veränderten Dateien)
             if (v.position >= (double) (r.loopEnd + 1))
                 v.position = (double) r.loopStart + std::fmod (v.position - (double) r.loopStart, (double) loopLength);
         }
@@ -1296,7 +1293,7 @@ bool Synth::renderVoice (Voice& v, float* left, float* right, int numSamples)
 
     // Nur noch vom Pedal gehaltene Stimme (Taste los), die nichts mehr hören lässt: Sustain 0 und ausgeklungen,
     // keine Anhebung durch DC → Volume. Sie würde sonst bei geloopten Samples bis zum Loslassen des Pedals still
-    // weiterrechnen und Stimmen belegen (seit 23.11.2026). Bei gedrückter Taste bleibt sie, weil der Sustain-Regler
+    // weiterrechnen und Stimmen belegen. Bei gedrückter Taste bleibt sie, weil der Sustain-Regler
     // sie noch wieder anheben könnte.
     if (! v.held && v.sustained && v.sustainLift <= 0.0f && v.env.isSilentSustain())
         return false;
@@ -1310,7 +1307,7 @@ void Synth::updateSmoothing (int numSamples) noexcept
     monoLfoValue = monoLfo.advance (monoLfoParams, blockSeconds);
 
     // Kontinuierliche Regler gleiten in ca. 20 ms zum Ziel (gegen Zipper-Geräusche).
-    // Der Faktor gilt für genau diese Blocklänge (seit 23.11.2026): Die Blöcke werden an jedem MIDI-Ereignis geteilt,
+    // Der Faktor gilt für genau diese Blocklänge: Die Blöcke werden an jedem MIDI-Ereignis geteilt,
     // und ein Reststück von z. B. 3 Samples zählte vorher als voller 16er-Schritt. Bei dichtem Modulationsrad, Pitch
     // Bend oder Aftertouch glitten die Regler dadurch deutlich schneller als 20 ms (Zipper-Geräusche).
     // pow nur bei Teilblöcken; volle Blöcke nehmen den vorberechneten Wert (bitgenau wie bisher).
@@ -1354,8 +1351,8 @@ void Synth::updateSmoothing (int numSamples) noexcept
 void Synth::renderIdle (float* left, float* right, int numSamples) noexcept
 {
     // Mono-LFO und Reglerglättung laufen exakt wie beim Spielen in 16-Sample-Schritten weiter (Mono-LFO bleibt damit
-    // bitgenau wie bisher, Wunsch von Björn 18.10.2026); die Stimmen-Schleife entfällt.
-    // Lo-Fi pausiert ebenfalls (seit 21.10.2026, spart ca. 0,12 % eines Kerns je Instanz mit Lo-Fi): Nach den 100 ms
+    // bitgenau wie beim Spielen, bewusst so gewählt); die Stimmen-Schleife entfällt.
+    // Lo-Fi pausiert ebenfalls (spart ca. 0,12 % eines Kerns je Instanz mit Lo-Fi): Nach den 100 ms
     // ohne Stimme sind seine Filter ausgeklungen; beim nächsten Ton beginnt es frisch (crushRunning = false). Hörbar
     // ändert sich nichts – nur der Halte-Takt beginnt an einem anderen Sample.
     (void) left;
@@ -1423,9 +1420,49 @@ void Synth::render (float* left, float* right, int numSamples)
         const int n = std::min (16, numSamples - pos);
         updateSmoothing (n);
         updateFxSwitch();   // vor den Effekten: ein gerade stiller Effekt wird sofort abgelöst (z. B. Preset mit Chorus)
-        for (auto& v : voices)
-            if (v.active() && ! renderVoice (v, left + pos, right + pos, n))
+        // Phase 1: alle Stimmen bis vor das Filter (Sample, Hüllkurven, Drive)
+        int numLanes = 0;
+        for (size_t vi = 0; vi < voices.size(); ++vi)
+        {
+            Voice& v = voices[vi];
+            voiceFinished[vi] = false;
+            if (! v.active())
+                continue;
+            VoiceScratch& s = scratch[vi];
+            voiceFinished[vi] = ! renderVoicePreFilter (v, s, n);
+            for (int i = s.liveSamples; i < n; ++i)
+                s.preL[i] = s.preR[i] = 0.0f;              // Rest des Blocks: Stille statt alter Werte
+            if (s.filterActive && s.liveSamples > 0)
+            {
+                filterLanes[(size_t) numLanes++] = { &v.filterL, s.preL };
+                if (s.stereo)
+                    filterLanes[(size_t) numLanes++] = { &v.filterR, s.preR };
+            }
+        }
+
+        // Phase 2: Filter, je vier Kanäle gleichzeitig
+        for (int first = 0; first < numLanes; first += 4)
+            FilterBank4::process (&filterLanes[(size_t) first], std::min (4, numLanes - first), n,
+                                  Filter::kBassCompensation);
+
+        // Phase 3: aufaddieren – gleiche Stimmenreihenfolge und gleiche Reihenfolge der Faktoren wie bisher,
+        // deshalb bitgleich
+        for (size_t vi = 0; vi < voices.size(); ++vi)
+        {
+            Voice& v = voices[vi];
+            if (! v.active())
+                continue;
+            const VoiceScratch& s = scratch[vi];
+            for (int i = 0; i < s.liveSamples; ++i)
+            {
+                const float outL = s.preL[i];
+                const float outR = s.stereo ? s.preR[i] : outL;
+                left[pos + i]  += outL * s.gain[i] * v.gainLeft  * s.modL[i];
+                right[pos + i] += outR * s.gain[i] * v.gainRight * s.modR[i];
+            }
+            if (voiceFinished[vi])
                 v.region = nullptr;
+        }
 
         // Lo-Fi am Ende auf die Summe aller Stimmen (wie ein Bitcrusher-Effekt hinter dem Sampler):
         // nach Drive, Filter, Hüllkurve, Lautstärke und Pan; läuft nur einmal statt pro Stimme. Je Block von
@@ -1445,7 +1482,7 @@ void Synth::render (float* left, float* right, int numSamples)
 void Synth::CrushFilter::design (float cutoffHz, double sampleRate) noexcept
 {
     // Tiefpass 2. Ordnung (Butterworth, Q = 0,707) nach dem Audio EQ Cookbook (R. Bristow-Johnson).
-    // Hörtest 21.10.2026: mehr Resonanz oder eine tiefere Eckfrequenz (statt 0,45 × Crush-Rate) klangen nicht besser.
+    // Im Hörtest: mehr Resonanz oder eine tiefere Eckfrequenz (statt 0,45 × Crush-Rate) klangen nicht besser.
     const double w0 = 2.0 * 3.14159265358979323846 * std::min ((double) cutoffHz, 0.45 * sampleRate) / sampleRate;
     const double cosw = std::cos (w0), alpha = std::sin (w0) / (2.0 * 0.70710678);
     const double a0 = 1.0 + alpha;

@@ -38,20 +38,26 @@ inline float softClip (float x) noexcept
 class Filter
 {
 public:
-    // Mischung aus trockenem Signal, Eingang nach Rückkopplung und den vier Stufenausgängen
-    struct Mix { float dry, input, s1, s2, s3, s4; };
+    // FilterBank4 rechnet vier Filter gemeinsam (SIMD) und liest dafür Zustand und Koeffizienten direkt
+    friend class FilterBank4;
+
+    // Mischung aus trockenem Signal, Eingang nach Rückkopplung und den vier Stufenausgängen.
+    // highPass/bandPass: 1 beim jeweiligen Filtertyp, sonst 0 – sagen, welche Pegelkorrektur gilt (siehe
+    // kHighPassCorrectionAtFull). Sie werden beim Typwechsel wie die anderen Werte überblendet.
+    struct Mix { float dry, input, s1, s2, s3, s4, highPass, bandPass; };
 
     static Mix mixFor (FilterType type) noexcept
     {
         switch (type)
         {
-            case FilterType::None:      return { 1.0f, 0.0f, 0.0f,  0.0f, 0.0f, 0.0f };   // ganz ohne Filter
-            case FilterType::LowPass12: return { 0.0f, 0.0f, 0.0f,  1.0f, 0.0f, 0.0f };
-            case FilterType::LowPass24: return { 0.0f, 0.0f, 0.0f,  0.0f, 0.0f, 1.0f };
-            case FilterType::HighPass:  return { 0.0f, 1.0f, -2.0f, 1.0f, 0.0f, 0.0f };   // 12 dB/Oktave
-            case FilterType::BandPass:  return { 0.0f, 0.0f, 2.0f, -2.0f, 0.0f, 0.0f };   // 6 dB/Oktave je Flanke
+            //                                dry   input  s1     s2    s3    s4    HP    BP
+            case FilterType::None:      return { 1.0f, 0.0f, 0.0f,  0.0f, 0.0f, 0.0f, 0.0f, 0.0f };   // ganz ohne Filter
+            case FilterType::LowPass12: return { 0.0f, 0.0f, 0.0f,  1.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+            case FilterType::LowPass24: return { 0.0f, 0.0f, 0.0f,  0.0f, 0.0f, 1.0f, 0.0f, 0.0f };
+            case FilterType::HighPass:  return { 0.0f, 1.0f, -2.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f };   // 12 dB/Oktave
+            case FilterType::BandPass:  return { 0.0f, 0.0f, 2.0f, -2.0f, 0.0f, 0.0f, 0.0f, 1.0f };   // 6 dB/Oktave je Flanke
         }
-        return { 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+        return { 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
     }
 
     void prepare (double sr) noexcept
@@ -83,7 +89,7 @@ public:
         const Mix target = mixFor (type);
         if (type == currentType && fade >= 1.0f)
             return;
-        // Aus „kein Filter“ heraus (seit 23.11.2026): Im Bypass wurde der Zustand nicht weitergerechnet und stammt
+        // Aus „kein Filter“ heraus: Im Bypass wurde der Zustand nicht weitergerechnet und stammt
         // noch aus der Zeit vor dem Abschalten. Löschen, damit beim Einblenden kein alter Rest der Resonanz hörbar wird.
         if (isBypassed())
             reset();
@@ -112,10 +118,10 @@ public:
         return 0.28f * (1.0f - std::exp (-2.0f * feedback)) - 0.1f * std::max (0.0f, feedback - 3.4f);
     }
 
-    // Stärke der Verschiebung abhängig von der Reglerstellung (nach Gehör von Björn, 17.10.2026, mit fast der ganzen
+    // Stärke der Verschiebung abhängig von der Reglerstellung (gezielt nach Gehör abgestimmt und mit fast der ganzen
     // Factory Library geprüft): bis Resonanz 50 % voll wie gemessen, darüber weich (ohne Knick) bis 0,55 bei 100 %.
     // Ergibt: Reso bis 50 % ca. +18 … +21 %, 70 % +18 %, 80 % +13 %, 90 % +10 %, 100 % +9 %.
-    // Frühere Stände: bis 16.10.2026 durchgehend 1 (ohne Bassausgleich); Zwischenstand 17.10.: 0,91 durchgehend.
+    // Frühere Stände: durchgehend 1 (ohne Bassausgleich), danach zwischenzeitlich 0,91 durchgehend.
     static constexpr float kShiftLow = 1.0f, kShiftHigh = 0.55f, kShiftStart = 0.5f;
 
     static float resonanceShiftScale (float resonance) noexcept
@@ -127,7 +133,7 @@ public:
     }
 
     // Bassausgleich bei Resonanz im Tiefpass (0 = keiner, 1 = voller Ausgleich des Verlusts 1/(1+k)).
-    // 0,1: hält etwas Körper unter dem Cutoff (Björn, 17.10.2026; vorher 0).
+    // 0,1: hält etwas Körper unter dem Cutoff (nach Gehör abgestimmt; früher 0).
     static constexpr float kBassCompensation = 0.1f;
 
     // Pegelanhebung mit der Resonanz in dB (ca. +4 dB, kurz vor der Selbstoszillation weniger)
@@ -136,13 +142,24 @@ public:
         return 4.3f * (1.0f - std::exp (-2.0f * feedback)) - 7.0f * std::max (0.0f, feedback - 3.6f);
     }
 
+    // Korrektur für Hochpass und Bandpass bei voller Resonanz, als linearer Faktor (wirkt zusätzlich zu resonanceGain).
+    // Ziel: Mit steigender Resonanz sollen HP und BP im Mittel ähnlich viel lauter werden wie der Tiefpass (dessen
+    // Verlauf ist nach Gehör abgestimmt), damit beim Schrauben live keine groben Lautstärkesprünge entstehen.
+    // Gemessen ohne Ausgleich (Lautheit nach ITU-R BS.1770, 6 Testklänge × 4 Cutoffs, Median): HP 1–3 dB und BP
+    // 2–5 dB lauter als LP24 bei gleicher Resonanz. Werte nach Hörvergleich: HP darf etwas lauter bleiben als LP.
+    // Zum Nachjustieren nach Gehör nur diese beiden Zahlen ändern (1 = kein Ausgleich).
+    static constexpr float kHighPassCorrectionAtFull = 0.891f;   // 10^(−1/20) ≈ −1 dB
+    static constexpr float kBandPassCorrectionAtFull = 0.631f;   // 10^(−4/20) ≈ −4 dB
+
     // Alles, was nur von der Resonanz abhängt – für alle Stimmen gleich, daher einmal je Block statt je Stimme
-    // berechnet (seit 23.11.2026; vorher je Stimme und bei Stereo zweimal: sin, 2 × pow, exp2, 2 × exp).
+    // berechnet (früher je Stimme und bei Stereo zweimal: sin, 2 × pow, exp2, 2 × exp).
     struct ResonanceInfo
     {
         float k = 0.0f;              // Rückkopplung
         float shiftFactor = 1.0f;    // Verschiebung der Grenzfrequenz als Faktor
-        float gain = 1.0f;           // Pegelanhebung (linear)
+        float resonanceGain = 1.0f;  // Pegelanhebung mit der Resonanz (linear, alle Filtertypen)
+        float highPassCorrection = 1.0f;   // Korrektur nur für den Hochpass, zusätzlich zu resonanceGain (linear)
+        float bandPassCorrection = 1.0f;   // Korrektur nur für den Bandpass, zusätzlich zu resonanceGain (linear)
     };
 
     static ResonanceInfo resonanceInfo (float resonance) noexcept
@@ -152,7 +169,15 @@ public:
         // Mit Resonanz rückt die Grenzfrequenz etwas nach oben (bei hoher Resonanz weniger, siehe
         // resonanceShiftScale), und der Pegel wird angehoben (aus den Messungen an Dreieck/LP24 abgeleitet)
         info.shiftFactor = std::exp2 (resonanceShiftScale (resonance) * resonanceCutoffShift (info.k));
-        info.gain = std::pow (10.0f, resonanceGainDecibels (info.k) / 20.0f);
+        info.resonanceGain = std::pow (10.0f, resonanceGainDecibels (info.k) / 20.0f);
+        // Korrektur HP/BP: wächst mit 1 − e^(−k) – 0 ohne Resonanz (dort unverändert), steigt früh an, ab halber
+        // Resonanz fast voll. Linear im Faktor statt in dB gerechnet (kein pow nötig); Abweichung von einer Kurve in
+        // dB höchstens etwa 0,2 dB – für einen Lautstärkeausgleich, der ungefähr passen soll, ohne Bedeutung.
+        // Der Anstieg mit der Resonanz hängt stark vom Cutoff ab; das kann eine reine Resonanz-Funktion nicht
+        // ausgleichen (beim Tiefpass ebenso).
+        const float amount = 1.0f - std::exp (-info.k);
+        info.highPassCorrection = 1.0f - (1.0f - kHighPassCorrectionAtFull) * amount;
+        info.bandPassCorrection = 1.0f - (1.0f - kBandPassCorrectionAtFull) * amount;
         return info;
     }
 
@@ -169,7 +194,9 @@ public:
     {
         k = res.k;
         hz *= res.shiftFactor;
-        resonanceGain = res.gain;
+        resonanceGain = res.resonanceGain;
+        highPassCorrection = res.highPassCorrection;
+        bandPassCorrection = res.bandPassCorrection;
 
         const float maxHz = (float) (sampleRate * 0.45);
         hz = std::min (maxHz, std::max (10.0f, hz));
@@ -192,6 +219,8 @@ public:
     {
         k = o.k;
         resonanceGain = o.resonanceGain;
+        highPassCorrection = o.highPassCorrection;
+        bandPassCorrection = o.bandPassCorrection;
         G = o.G;
         oneMinusG = o.oneMinusG;
         G4 = o.G4;
@@ -225,10 +254,13 @@ public:
         // Ohne laufende Überblendung die Mischung direkt nehmen (spart 12 Multiplikationen je Sample; Überblendungen
         // gibt es nur 5 ms lang beim Umschalten). Ergebnis gleich: bei fade = 1 ist blendedMix() == current.
         const Mix m = (fade < 1.0f) ? blendedMix() : current;
-        const float out = m.dry * x + m.input * u + m.s1 * y[0] + m.s2 * y[1] + m.s3 * y[2] + m.s4 * y[3];
+        const float filtered = m.input * u + m.s1 * y[0] + m.s2 * y[1] + m.s3 * y[2] + m.s4 * y[3];
 
-        // Pegelausgleich bei Resonanz (die Rückkopplung senkt die Bässe um 1/(1+k))
-        return out * resonanceGain * (1.0f + compensation * k * lowPassShare (m));
+        // Pegelausgleich bei Resonanz (die Rückkopplung senkt die Bässe um 1/(1+k)) nur auf den gefilterten Anteil.
+        // Der trockene Anteil (nur beim Überblenden von/zu „kein Filter“ ungleich 0) bleibt unverändert, sonst kommt
+        // am Ende der Blende x · resonanceGain heraus und der Pegel springt beim Wechsel in den Bypass (bis 1.0.7:
+        // bis zu 4,3 dB, ebenso beim Einschalten). Bei allen Filtertypen ist m.dry = 0, dort ist das Ergebnis gleich.
+        return m.dry * x + filtered * resonanceGain * levelFactor (m, compensation);
     }
 
 private:
@@ -237,20 +269,38 @@ private:
         const float a = fade, b = 1.0f - fade;
         return { a * current.dry + b * previous.dry,     a * current.input + b * previous.input,
                  a * current.s1 + b * previous.s1,       a * current.s2 + b * previous.s2,
-                 a * current.s3 + b * previous.s3,       a * current.s4 + b * previous.s4 };
+                 a * current.s3 + b * previous.s3,       a * current.s4 + b * previous.s4,
+                 a * current.highPass + b * previous.highPass, a * current.bandPass + b * previous.bandPass };
     }
 
-    // Wie stark die Mischung ein Tiefpass ist (nur dort wird der Bassverlust ausgeglichen)
+    // Wie stark die Mischung ein Tiefpass ist (nur dort wird der Bassverlust ausgeglichen).
+    // Gemessen wird der Gleichspannungsanteil der Mischung: Bei Gleichspannung sind alle Stufenausgänge gleich u, die
+    // Mischung liefert dann (input + s1 + s2 + s3 + s4) · u. Genau dort entsteht der Verlust 1/(1+k), den der
+    // Ausgleich aufheben soll. Ergebnis: LP12 und LP24 = 1, Bandpass 2 − 2 = 0, Hochpass 1 − 2 + 1 = 0, kein Filter 0.
+    // Bis 1.0.8 wurde nur s2 + s4 gezählt; damit bekam der Hochpass fälschlich den vollen Bassausgleich (bis +2,9 dB
+    // bei voller Resonanz), obwohl sein Durchlassbereich oben liegt, wo die Rückkopplung kaum wirkt.
     static float lowPassShare (const Mix& m) noexcept
     {
-        return std::min (1.0f, std::max (0.0f, m.s2 + m.s4));
+        const float dcShare = m.input + m.s1 + m.s2 + m.s3 + m.s4;
+        return std::min (1.0f, std::max (0.0f, dcShare));
+    }
+
+    // Gesamter Pegelfaktor nach der Mischung (außer resonanceGain): Bassausgleich (nur Tiefpass) mal Korrektur für
+    // Hochpass/Bandpass. Für den Tiefpass ist der zweite Faktor genau 1 (highPass und bandPass = 0), also bitgleich
+    // zu früher. Wird auch von FilterBank4 benutzt (gleiche Rechnung, gleiches Ergebnis).
+    float levelFactor (const Mix& m, float compensation) const noexcept
+    {
+        const float bass = 1.0f + compensation * k * lowPassShare (m);
+        const float typeCorrection = 1.0f + m.highPass * (highPassCorrection - 1.0f) + m.bandPass * (bandPassCorrection - 1.0f);
+        return bass * typeCorrection;
     }
 
     double sampleRate = 44100.0;
     float state[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
     float G = 0.5f, k = 0.0f, resonanceGain = 1.0f;
+    float highPassCorrection = 1.0f, bandPassCorrection = 1.0f;   // Pegelkorrektur HP/BP (siehe kHighPassCorrectionAtFull)
     float oneMinusG = 0.5f, G4 = 0.0625f, c0 = 0.0f, c1 = 0.0f, c2 = 0.0f, c3 = 0.5f, inverseDenominator = 1.0f;
-    Mix current { 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f }, previous { 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+    Mix current { 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f }, previous { 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
     FilterType currentType = FilterType::None;
     float fade = 1.0f, fadeStep = 0.01f;
 };

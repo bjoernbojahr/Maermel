@@ -37,15 +37,17 @@ void InstrumentDisplay::paint (juce::Graphics& g)
     const float top = (r.getHeight() - glyphHeight (g)) * 0.5f;
     if (showArrows)
     {
-        DotText::draw (g, juce::String::fromUTF8 ("◂"), 9.0f, top, juce::Justification::left);
-        DotText::draw (g, juce::String::fromUTF8 ("▸"), r.getWidth() - 9.0f, top, juce::Justification::right);
+        DotText::draw (g, juce::String::fromUTF8 ("◂"), 9.0f, top, juce::Justification::left, 0.0f,
+                       colours::cyan, this);
+        DotText::draw (g, juce::String::fromUTF8 ("▸"), r.getWidth() - 9.0f, top, juce::Justification::right, 0.0f,
+                       colours::cyan, this);
     }
     // Platz in Zeichen merken (hängt vom Bildschirm ab: Punktabstand 1,5 auf Retina, sonst 2) – für fits()
     // Muss hier vor DotText::draw stehen: draw kehrt bei Bereichen außerhalb des Clip-Bereichs früh zurück.
     const float maxWidth = r.getWidth() - 2.0f * kArrowZone - 4.0f;
     const float pitch = DotText::lineHeight (g) / 8.0f;
     maxChars = (int) std::floor ((maxWidth + pitch) / (pitch * 6.0f));
-    DotText::draw (g, text, r.getCentreX(), top, juce::Justification::centred, maxWidth, textColour);
+    DotText::draw (g, text, r.getCentreX(), top, juce::Justification::centred, maxWidth, textColour, this);
 }
 
 bool InstrumentDisplay::fits (const juce::String& candidate) const
@@ -102,7 +104,7 @@ void ValueBox::paint (juce::Graphics& g)
     const juce::String text = currentText();
     lastText = text;
     DotText::draw (g, text, r.getCentreX(), (r.getHeight() - glyphHeight (g)) * 0.5f, juce::Justification::centred,
-                   r.getWidth() - 4.0f);
+                   r.getWidth() - 4.0f, colours::cyan, this);
 }
 
 void ValueBox::mouseDoubleClick (const juce::MouseEvent& e)
@@ -114,17 +116,41 @@ void ValueBox::mouseDoubleClick (const juce::MouseEvent& e)
     if (parent == nullptr || editor != nullptr)
         return;
 
+    // Schrift wie die Knopfbeschriftungen (Barlow über labelFont), etwas größer, damit sich die Eingabe gut lesen
+    // lässt. Bis 1.0.7 war es die Monospace-Systemschrift mit Höhe 12 – bei JUCE ist das die Gesamthöhe der Zeile,
+    // nicht die Punktgröße, sie wirkte deshalb klein und sah je nach System anders aus (Menlo, Courier New, DejaVu).
+    // labelFont rechnet in Punkt (14 → 15,4 pt bei Barlow); im Fenster ausprobiert und so gut lesbar.
+    constexpr float kEditFontHeight = 14.0f;
+    // Breite: das Wertefeld plus etwas Rand. Seit das Feld ohne Einheit öffnet („100“ statt „100 %“), braucht es
+    // keine feste Mindestbreite mehr (bis 1.0.7: mindestens 96). Längere Eingaben scrollen im Feld.
+    constexpr int kEditExtraWidth = 16;
+    // Senkrecht: Das Feld ist genau so hoch wie die Schrift plus gleich viel Abstand oben und unten, und der obere
+    // Abstand wird als Einzug gesetzt. So sitzt die Schrift in der Mitte – unabhängig davon, ob TextEditor selbst
+    // senkrecht zentriert (der Standard-Einzug oben von 4 Pixeln schob sie sonst nach unten).
+    constexpr int kEditTextGap = 2;         // Abstand zwischen Schrift und Rahmen, oben und unten gleich
+    constexpr int kEditBorder = 1;          // Rahmen des TextEditor (Standard 1 Pixel)
+
+    const juce::Font editFont = labelFont (kEditFontHeight);
+    const int textHeight = (int) std::ceil (editFont.getHeight());
+    const int editHeight = juce::jmax (getHeight(), textHeight + 2 * (kEditTextGap + kEditBorder));
+    const int topIndent = (editHeight - 2 * kEditBorder - textHeight) / 2;
+
     editor = std::make_unique<juce::TextEditor>();
-    editor->setFont (juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 12.0f, juce::Font::plain)));
+    editor->setFont (editFont);
     editor->setJustification (juce::Justification::centred);
-    editor->setText (slider.getTextFromValue (slider.getValue()), false);
+    editor->setIndents (2, topIndent);   // links klein (Text ist ohnehin zentriert), oben siehe editHeight
+    // Derselbe Text wie im Wertefeld (kurz, ohne Einheit) – man bearbeitet, was man sieht. Bis 1.0.7 stand hier der
+    // Parametertext der DAW (z. B. „0 %“ statt „0“). DAW und Regleransicht nutzen weiterhin den Parametertext mit
+    // Einheit; die Rückübersetzung (ValueParsing.h) kommt mit und ohne Einheit zurecht.
+    editStartText = currentText();
+    editor->setText (editStartText, false);
     editor->selectAll();
     juce::Component::SafePointer<ValueBox> safe (this);
     editor->onReturnKey = [safe] { if (safe != nullptr) safe->finishEditing (true); };
     editor->onEscapeKey = [safe] { if (safe != nullptr) safe->finishEditing (false); };
     editor->onFocusLost = [safe] { if (safe != nullptr) safe->finishEditing (true); };
     parent->addAndMakeVisible (*editor);
-    editor->setBounds (getBounds().withSizeKeepingCentre (juce::jmax (96, getWidth()), getHeight() + 4));
+    editor->setBounds (getBounds().withSizeKeepingCentre (getWidth() + kEditExtraWidth, editHeight));
     editor->grabKeyboardFocus();
 }
 
@@ -138,7 +164,9 @@ void ValueBox::finishEditing (bool apply)
     editor->onReturnKey = nullptr;
     editor->onEscapeKey = nullptr;
     editor->onFocusLost = nullptr;
-    if (apply)
+    // Nur übernehmen, wenn wirklich etwas getippt wurde: Der angezeigte Text ist gerundet, ein Zurückrechnen ohne
+    // Änderung (Enter oder Klick daneben) würde den Wert sonst leicht verschieben.
+    if (apply && editor->getText() != editStartText)
         slider.setValue (slider.getValueFromText (editor->getText()), juce::sendNotificationSync);
 
     // Nicht innerhalb des eigenen Tastatur-Ereignisses löschen, sondern kurz danach

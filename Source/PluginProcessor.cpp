@@ -34,7 +34,7 @@
 
 namespace
 {
-// SFZP-Dateien (seit 14.10.2026): Der Rückfall-Pfad zur SFZ verrät keinen Benutzernamen mehr. Liegt die Datei im
+// SFZP-Dateien: Der Rückfall-Pfad zur SFZ verrät keinen Benutzernamen. Liegt die Datei im
 // Home-Ordner, wird er als "~" geschrieben ("~/Documents/…"); Pfade außerhalb (z. B. USB-Stick) bleiben vollständig.
 // Normalerweise wird die SFZ ohnehin über "instrument" gefunden (Dateiname, die SFZP liegt daneben).
 juce::String pathWithoutUserName (const juce::File& file)
@@ -217,7 +217,7 @@ juce::String decibelRangeText (float db, int)
     return juce::String (juce::roundToInt (db)) + " dB";
 }
 
-// Glide: 0 ... 5 s mit derselben Kennlinie wie die Hüllkurvenzeiten (x^4,2), Mitte ≈ 272 ms (bis 20.10.2026 x⁴: 310 ms)
+// Glide: 0 ... 5 s mit derselben Kennlinie wie die Hüllkurvenzeiten (x^4,2), Mitte ≈ 272 ms (früher x⁴: 310 ms)
 constexpr float kMaxGlideSeconds = 5.0f;
 
 float glideSeconds (float knob)
@@ -288,7 +288,8 @@ juce::String cutoffText (float knob, int)
     return hz < 1000.0f ? juce::String (juce::roundToInt (hz)) + " Hz" : juce::String (hz / 1000.0f, 2) + " kHz";
 }
 
-// Filterhüllkurve (Env): bei voller Stellung ±10 Oktaven
+// Filterhüllkurve (Env) und Vel Env: bei voller Stellung ±10 Oktaven. Beide Regler nutzen dieselbe Skala und damit
+// dieselbe Anzeige (bis 1.0.7 zwei gleiche Funktionen envAmountText/velEnvText).
 juce::String envAmountText (float v, int)
 {
     if (std::abs (v) < 0.005f)
@@ -296,13 +297,9 @@ juce::String envAmountText (float v, int)
     return (v > 0.0f ? "+" : "-") + juce::String (std::abs (v) * maermel::Synth::kEnvOctaves, 1) + " oct";
 }
 
-// Vel Env: in Oktaven wie Env, wirkt je nach Anschlag (voll bei härtestem)
-juce::String velEnvText (float v, int)
-{
-    if (std::abs (v) < 0.005f)
-        return "0";
-    return (v > 0.0f ? "+" : "-") + juce::String (std::abs (v) * maermel::Synth::kEnvOctaves, 1) + " oct";
-}
+// Rückweg (Text → Wert) steht in ValueParsing.h mit eigener Konstante; beide müssen übereinstimmen
+static_assert ((double) maermel::Synth::kEnvOctaves == maermel::parse::kEnvOctaves,
+               "kEnvOctaves in Synth.h und ValueParsing.h müssen gleich sein");
 
 // Vel (direkt): ±7 Oktaven bei härtestem Anschlag
 juce::String velDirectText (float v, int)
@@ -485,8 +482,7 @@ MaermelAudioProcessor::~MaermelAudioProcessor()
     // einer langsamen Platte lud oder der Export eine große Datei kopierte. Seit 1.0.4 brechen beide über das
     // Abbruch-Flag ab: der Lader spätestens nach einem Block (1 MB) bzw. vor der nächsten Datei, der Export nach
     // einem Kopierblock. Die Wartezeiten bleiben als Sicherheitsnetz, werden aber praktisch nicht mehr erreicht.
-    shuttingDown = true;
-    abortCurrentLoad = true;             // laufendes Laden sofort beenden
+    loader.cancelForShutdown();          // laufendes Laden sofort beenden (setzt shuttingDown und abortCurrentLoad)
     // Beide Threads ZUERST benachrichtigen, damit sie gleichzeitig aufhören (stopThread sendet das Signal und
     // notify() zwar selbst, aber nacheinander: erst nach dem Ende des Exports bekäme sonst der Lader Bescheid)
     if (exportJob != nullptr)
@@ -502,13 +498,14 @@ MaermelAudioProcessor::~MaermelAudioProcessor()
 
 // --- Laden im Hintergrund ---------------------------------------------------
 
-void MaermelAudioProcessor::InstrumentLoader::request (const juce::File& file)
+void MaermelAudioProcessor::InstrumentLoader::request (const juce::File& file, bool liveReload)
 {
     {
         const juce::ScopedLock sl (requestLock);
         requested = LoadRequest();
         requested.kind = LoadRequest::Kind::File;
         requested.file = file;
+        requested.liveReload = liveReload;
         pending = true;
         owner.abortCurrentLoad = true;   // laufendes Laden darf aufhören – sein Ergebnis würde ohnehin verworfen
     }
@@ -535,6 +532,17 @@ bool MaermelAudioProcessor::InstrumentLoader::hasNewerRequest() const
 {
     const juce::ScopedLock sl (requestLock);
     return pending;
+}
+
+// Beim Beenden (Destruktor des Prozessors): beide Flags unter requestLock setzen. run() setzt beim Übernehmen eines
+// Auftrags abortCurrentLoad = shuttingDown – ebenfalls unter requestLock. Ohne die Sperre hier konnte der Lade-Thread
+// genau zwischen „shuttingDown lesen“ und „abortCurrentLoad schreiben“ liegen und den Abbruch wieder löschen; ein
+// großes Instrument wäre dann vollständig geladen worden und stopThread hätte den Thread womöglich gewaltsam beendet.
+void MaermelAudioProcessor::InstrumentLoader::cancelForShutdown()
+{
+    const juce::ScopedLock sl (requestLock);
+    owner.shuttingDown = true;
+    owner.abortCurrentLoad = true;
 }
 
 void MaermelAudioProcessor::InstrumentLoader::run()
@@ -566,7 +574,7 @@ void MaermelAudioProcessor::InstrumentLoader::run()
                 }
                 else
                 {
-                    owner.loadInstrumentNow (job.file);
+                    owner.loadInstrumentNow (job.file, job.liveReload);
                     owner.loadFinished (job.file);  // warten Einstellungen auf dieses Instrument: Message-Thread anstoßen
                 }
             }
@@ -729,7 +737,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout MaermelAudioProcessor::creat
             {
                 return MaermelAudioProcessor::lofiValueFromText (t, displayChorusMode.load());
             })));
-    // Umschalter Lo-Fi / Chorus (seit 26.10.2026): bewusst nicht automatisierbar; gespeichert mit Preset und Projekt
+    // Umschalter Lo-Fi / Chorus: bewusst nicht automatisierbar; gespeichert mit Preset und Projekt
     add (std::make_unique<juce::AudioParameterChoice> (
         juce::ParameterID { "fxmode", 1 }, "Lo-Fi / Chorus Mode", juce::StringArray { "Lo-Fi", "Chorus" }, 0,
         juce::AudioParameterChoiceAttributes().withAutomatable (false)));
@@ -757,12 +765,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout MaermelAudioProcessor::creat
             .withValueFromStringFunction ([] (const juce::String& t) { return maermel::parse::envOctaves (plain (t), 0.0f); })));
     // Vel Env: ±10 Oktaven zusätzliche Hüllkurventiefe je nach Anschlag (addiert sich wie Env)
     add (std::make_unique<juce::AudioParameterFloat> (
-        // Kurve x^1,4 statt x³ (12.10.2026): ausgewertete 94 Sounds nutzen meist 2,7 … 6,7 Okt – mit x³ lagen sie
+        // Kurve x^1,4 statt x³: ausgewertete 94 Sounds nutzen meist 2,7 … 6,7 Okt – mit x³ lagen sie
         // gedrängt am oberen Ende (Median 78 % des Weges), jetzt um die Mitte (Median 59 %). Gespeichert sind die
         // tatsächlichen Werte, die Sounds klingen also unverändert; nur die Fader-Stellung ändert sich.
         juce::ParameterID { "filtervel", 1 }, "Filter Vel Env", curvedRange (-1.0f, 1.0f, kVelEnvCurve), 0.0f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction (velEnvText)
-            .withValueFromStringFunction ([] (const juce::String& t) { return maermel::parse::velEnv (plain (t), 0.0f); })));
+        juce::AudioParameterFloatAttributes().withStringFromValueFunction (envAmountText)
+            .withValueFromStringFunction ([] (const juce::String& t) { return maermel::parse::envOctaves (plain (t), 0.0f); })));
     // Vel (direkt): verschiebt den Cutoff je nach Anschlag, ±7 Oktaven bei härtestem Anschlag
     add (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID { "filtervelcutoff", 1 }, "Filter Vel", curvedRange (-1.0f, 1.0f), 0.0f,
@@ -940,7 +948,7 @@ void MaermelAudioProcessor::updateLfoSettings() noexcept
         }
     }
 
-    // Umrechnung nur, wenn sich Regler oder Tempo geändert haben (seit 18.10.2026: spart die Potenzrechnungen
+    // Umrechnung nur, wenn sich Regler oder Tempo geändert haben (spart die Potenzrechnungen
     // in jedem Audioblock); sonst die zuletzt berechneten, identischen Werte erneut übergeben. Betrifft nur die
     // Umrechnung der Reglerwerte – der Mono-LFO selbst läuft unverändert in der Engine (16-Sample-Schritte).
     auto makeParams = [bpm] (const LfoParamPointers& p, LfoCache& cache, double& quarters)
@@ -1003,7 +1011,7 @@ maermel::Envelope::Params MaermelAudioProcessor::envelopeFromKnobs (const Envelo
     changed = (now != last);
     last = now;
     if (! changed)
-        return {};   // unverändert: nichts umrechnen (seit 18.10.2026; der Aufrufer überträgt dann ohnehin nichts)
+        return {};   // unverändert: nichts umrechnen (der Aufrufer überträgt dann ohnehin nichts)
 
     // Hauptregler = Zeit bei Velocity 1; VelA/VelD = Anteil davon für Velocity 127 (nie länger)
     maermel::Envelope::Params e;
@@ -1311,7 +1319,7 @@ void MaermelAudioProcessor::renderRange (juce::AudioBuffer<float>& buffer, int s
 {
     const int outChannels = buffer.getNumChannels();
 
-    // Schutz (seit 23.11.2026): Ohne prepareToPlay ist der Zwischenpuffer leer. Die Schleife käme dann mit n = 0
+    // Schutz: Ohne prepareToPlay ist der Zwischenpuffer leer. Die Schleife käme dann mit n = 0
     // nie voran und würde den Audio-Thread für immer blockieren. Normale Hosts rufen prepareToPlay immer vorher auf,
     // fehlerhafte Hosts oder Prüfprogramme nicht unbedingt – dann bleibt der Block einfach still.
     if (renderBuffer.getNumSamples() <= 0)
@@ -1558,8 +1566,7 @@ void MaermelAudioProcessor::checkLiveEdit()
         watchedTime = time;
         watchedSize = size;
         candidatePending = false;
-        liveReloadPending = true;
-        loader.request (file);       // Einstellungen und Preset bleiben unverändert
+        loader.request (file, true); // Live-Edit-Neuladen; Einstellungen und Preset bleiben unverändert
     }
     else
     {
@@ -1643,7 +1650,6 @@ bool MaermelAudioProcessor::convertCurrentExsToSfz (juce::String& message)
         }
         ++instrumentVersion;
         notifyHostAboutName();
-        liveReloadPending = false;
         loader.request (sfzFile);          // ab jetzt aus dem SFZ (und ggf. den kopierten Samples)
         library->requestRefresh();         // im Menü erscheint nun das SFZ statt der EXS
     };
@@ -1657,7 +1663,9 @@ bool MaermelAudioProcessor::convertCurrentExsToSfz (juce::String& message)
     }
 
     const bool copySamples = library->getSettings().getBoolValue ("exsCopySamples", true);
-    const juce::String samplesFolderName = exsFile.getFileNameWithoutExtension() + " Samples";
+    // Neuer Ordner, landet als default_path im SFZ: ohne '=', '<', '>' (siehe compatibleFileName in FileUtil.h)
+    const juce::String samplesFolderName = juce::String::fromUTF8 (maermel::compatibleFileName (
+        (exsFile.getFileNameWithoutExtension() + " Samples").toStdString()).c_str());
 
     const auto conversion = maermel::convertExsToSfz (
         exsFile.getFullPathName().replaceCharacter ('\\', '/').toStdString(),
@@ -1703,6 +1711,9 @@ bool MaermelAudioProcessor::convertCurrentExsToSfz (juce::String& message)
         note << ", " << failed << " could not be copied";
     if (conversion.missing > 0)
         note << ", " << conversion.missing << " samples not found";
+    if (conversion.incompatibleNames > 0)
+        note << ", " << conversion.incompatibleNames << " sample paths contain = < or > (other SFZ players may not read"
+             << " them - turn on copying samples to get compatible names)";
     switchToSfz (note);
     message = note;
     return true;
@@ -1791,7 +1802,9 @@ public:
 
         // 2. Samples sammeln: gleiche Dateien im Zielordner werden übersprungen, verschiedene bekommen
         //    eindeutige Namen („C4 (2).wav“)
-        const juce::String folderName = target.getFileNameWithoutExtension() + " Samples";
+        // Neuer Ordner, landet als default_path im SFZ: ohne '=', '<', '>' (siehe compatibleFileName in FileUtil.h)
+        const juce::String folderName = juce::String::fromUTF8 (maermel::compatibleFileName (
+            (target.getFileNameWithoutExtension() + " Samples").toStdString()).c_str());
         const juce::File folder = target.getSiblingFile (folderName);
         // Ob DIESER Export den Ordner anlegt, vorher feststellen: createDirectory() meldet auch bei einem schon
         // vorhandenen Ordner Erfolg und verrät es nicht
@@ -2179,8 +2192,7 @@ void MaermelAudioProcessor::loadInstrumentFile (const juce::File& requestedFile,
     }
     ++instrumentVersion;
     notifyHostAboutName();
-    liveReloadPending = false;   // ein bewusst gewähltes Instrument ist nie ein Live-Edit-Neuladen
-    loader.request (file);
+    loader.request (file);       // ein bewusst gewähltes Instrument ist nie ein Live-Edit-Neuladen
 }
 
 void MaermelAudioProcessor::unloadInstrument()
@@ -2198,7 +2210,6 @@ void MaermelAudioProcessor::unloadInstrument()
         return;   // nichts geladen (frisches Projekt): wie bisher nichts tun
     ++instrumentVersion;
     notifyHostAboutName();
-    liveReloadPending = false;
     loader.request (juce::File());   // leere Datei = entladen (loadInstrumentNow)
 }
 
@@ -2208,7 +2219,7 @@ bool MaermelAudioProcessor::clearInstrumentInfoLocked()
     // ein Instrument eingetragen war – nur dann muss tatsächlich entladen werden.
     const bool wasLoaded = (currentFile != juce::File());
     currentFile = juce::File();
-    instrumentName = "No Instrument";   // wie in einem frischen Projekt (bis 25.11.2026 leer – Display ohne Text)
+    instrumentName = "No Instrument";   // wie in einem frischen Projekt (früher leer – Display ohne Text)
     presetNote.clear();
     currentAlert.clear();               // die Warnung des alten Instruments gilt nicht mehr
     return wasLoaded;
@@ -2238,7 +2249,7 @@ juce::File MaermelAudioProcessor::getInstrumentFile() const
     return currentFile;
 }
 
-void MaermelAudioProcessor::loadInstrumentNow (const juce::File& file)
+void MaermelAudioProcessor::loadInstrumentNow (const juce::File& file, bool liveReload)
 {
     // Leere Datei: Instrument entladen (unloadInstrument, seit 1.0.3). Ein leeres Instrument übergeben – der
     // Audio-Thread blendet das bisherige aus, der Timer gibt es frei. Keine Meldungen; die Hinweise zum nicht
@@ -2383,7 +2394,9 @@ void MaermelAudioProcessor::loadInstrumentNow (const juce::File& file)
         }
     }
 
-    const bool liveReload = liveReloadPending.exchange (false);
+    // liveReload kommt mit dem Ladeauftrag (LoadRequest). Früher war es ein gemeinsames Flag: Lief schon ein
+    // Neuladen, als ein zweites Live-Edit-Neuladen angefordert wurde, konnte der ältere Auftrag das Flag verbrauchen –
+    // der neue galt dann als normales Laden und hätte eine Datei ohne spielbare Regionen übernommen (Stille).
     if (liveReload && instrument->regions.empty())
     {
         ErrorLog::write (library->getSettings(), logErrorsActive.load(), logHeader(), file.getFileNameWithoutExtension(),
@@ -2576,7 +2589,7 @@ void MaermelAudioProcessor::setStateInformation (const void* data, int sizeInByt
     cancelDeferredSettings();
 
     auto state = juce::ValueTree::fromXml (*xml);
-    // Projekte von vor dem 12.10.2026: lesbare IDs ("cutoff" …) auf die kurzen internen umsetzen (ParameterIds.h)
+    // Projekte aus frühen Versionen: lesbare IDs ("cutoff" …) auf die kurzen internen umsetzen (ParameterIds.h)
     for (auto child : state)
         if (child.hasProperty ("id"))
             child.setProperty ("id", juce::String (maermel::ids::idFromPresetName (child.getProperty ("id").toString().toRawUTF8())),
@@ -2725,7 +2738,6 @@ bool MaermelAudioProcessor::prepareProjectInstrument (const juce::File& file, co
         locateNote = report;                     // leer, wenn der gespeicherte Pfad stimmte oder der Ordner gleich heißt
         locateNoteFile = file;
     }
-    liveReloadPending = false;
     ++instrumentVersion;
     hostNameChanged = true;                      // meldet der Timer an die DAW
     return true;
@@ -2759,7 +2771,6 @@ void MaermelAudioProcessor::markInstrumentNotFound (const ProjectInstrument& wan
         pendingProject = ProjectInstrument();    // erledigt: ab jetzt gelten die unresolved-Angaben
     }
     ErrorLog::write (library->getSettings(), logErrorsActive.load(), logHeader(), name, notes);
-    liveReloadPending = false;
     ++missingInstrumentAlert;                    // rote Meldung „INSTRUMENT NOT FOUND !!“
     ++instrumentVersion;
     hostNameChanged = true;
@@ -2823,7 +2834,7 @@ juce::File MaermelAudioProcessor::quickLocate (const juce::String& savedPath, co
     const juce::String unified = savedPath.replaceCharacter ('\\', '/');
     const juce::String fileName = unified.fromLastOccurrenceOf ("/", false, false);
 
-    // 1. gespeicherter Pfad: "~/…" (seit 23.11.2026) oder vollständig (ältere Projekte). Ein Pfad von einem anderen
+    // 1. gespeicherter Pfad: "~/…" oder vollständig (ältere Projekte). Ein Pfad von einem anderen
     //    System ist hier evtl. gar kein gültiger absoluter Pfad – fileFromStoredPath gibt dann keine Datei zurück.
     {
         const juce::File saved = fileFromStoredPath (savedPath);

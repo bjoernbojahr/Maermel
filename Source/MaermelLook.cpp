@@ -61,8 +61,8 @@ const juce::Typeface::Ptr& barlowSemiBold()
 juce::Font labelFont (float height, bool strong)
 {
    #if MAERMEL_HAS_BARLOW
-    // Barlow Semi Condensed Medium, 10 % größer als die Maße der Stilprobe (Barlow hat niedrigere Großbuchstaben);
-    // Schriftzug in SemiBold. Im Bild abgestimmt: trifft die gewählte Variante B.
+    // Barlow Semi Condensed Medium, 10 % größer als die Maße des Entwurfs (Barlow hat niedrigere Großbuchstaben);
+    // Schriftzug in SemiBold. Am fertigen Bild abgestimmt.
     const auto& face = strong ? barlowSemiBold() : barlowMedium();
     if (face != nullptr)
         return juce::Font (juce::FontOptions (face).withPointHeight (strong ? height : height * 1.1f)
@@ -253,9 +253,34 @@ DotGeometry geometry (juce::Graphics& g)
 {
     const float scale = juce::jmax (0.5f, g.getInternalContext().getPhysicalPixelScaleFactor());
     // ganze Bildpunkte je Punktabstand; mindestens 2 (Punkt 1 + Lücke 1)
-    const float pitchPx = juce::jmax (2.0f, std::round (DotText::kPitch * scale));
+    float pitchPx = juce::jmax (2.0f, std::round (DotText::kPitch * scale));
+    // Ab 150 % mindestens 3 Bildpunkte (Punkt 2 + Lücke 1) wie bei 200 %. Rechnerisch ergäbe 1,5 · 1,5 = 2,25 nur
+    // 2 Bildpunkte – die Schrift bliebe so klein wie bei 100 %, obwohl das Fenster anderthalbmal so groß ist.
+    // Mit 3 Bildpunkten ist der Abstand bei 150 % genau 2 logische Punkte, also dieselbe Aufteilung wie bei 100 %:
+    // Die Schrift wächst mit dem Fenster und passt garantiert ins Display.
+    if (scale >= 1.5f && pitchPx < 3.0f)
+        pitchPx = 3.0f;
+    // Märmel-Größe 100 %: Punktabstand auf jedem Bildschirm möglichst genau 2 logische Punkte, so wie auf einem
+    // normalen Bildschirm. Auf Retina (Faktor 2) also 4 statt 3 Bildpunkte – sonst wirkt die Schrift dort ein
+    // Viertel kleiner. Abgerundet, damit sie nie größer als 2 wird und sicher ins Display passt (Windows 125 %:
+    // 2,5 → 2 Bildpunkte).
+    if (std::abs (DotText::userScale - 1.0f) < 0.01f)
+        pitchPx = juce::jmax (pitchPx, std::floor (2.0f * scale + 0.001f));
     const float dotPx = pitchPx <= 3.0f ? pitchPx - 1.0f : std::round (pitchPx * 0.8f);
     return { scale, pitchPx / scale, dotPx / scale, pitchPx <= 3.0f };
+}
+
+// Lage der Komponente im Plugin-Fenster (logische Punkte). Nur das Fenster selbst (AudioProcessorEditor) ist
+// skaliert, alle Komponenten darin sind nur verschoben – die Summe ihrer Positionen ergibt den Ursprung.
+juce::Point<float> originInEditor (const juce::Component* c)
+{
+    juce::Point<int> origin;
+    while (c != nullptr && dynamic_cast<const juce::AudioProcessorEditor*> (c) == nullptr)
+    {
+        origin += c->getPosition();
+        c = c->getParentComponent();
+    }
+    return origin.toFloat();
 }
 } // namespace
 
@@ -265,7 +290,7 @@ float DotText::lineHeight (juce::Graphics& g)
 }
 
 bool DotText::draw (juce::Graphics& g, const juce::String& textIn, float x, float topY, juce::Justification just,
-                    float maxWidth, juce::Colour colour)
+                    float maxWidth, juce::Colour colour, const juce::Component* owner)
 {
     const auto geo = geometry (g);
     const float cell = geo.pitch * 6.0f;
@@ -287,23 +312,27 @@ bool DotText::draw (juce::Graphics& g, const juce::String& textIn, float x, floa
     if (just.testFlags (juce::Justification::horizontallyCentred)) x0 = x - width / 2.0f;
     else if (just.testFlags (juce::Justification::right))          x0 = x - width;
 
-    // auf das Bildpunktraster legen, damit jeder Punkt genau ganze Bildpunkte trifft
-    x0 = std::round (x0 * geo.scale) / geo.scale;
-    const float y0 = std::round (topY * geo.scale) / geo.scale;
+    // Auf das Bildpunktraster des Fensters legen, damit jeder Punkt genau ganze Bildpunkte trifft: Lage im Fenster
+    // ausrechnen, auf ganze Bildpunkte runden, wieder in Koordinaten der Komponente umrechnen. Der Punktabstand ist
+    // schon eine ganze Zahl Bildpunkte (geometry), damit liegen dann alle Punkte im Raster.
+    const juce::Point<float> origin = originInEditor (owner);
+    x0 = std::round ((origin.x + x0) * geo.scale) / geo.scale - origin.x;
+    const float y0 = std::round ((origin.y + topY) * geo.scale) / geo.scale - origin.y;
 
-    auto onColour = geo.small && geo.scale < 1.5f ? colour.brighter (0.25f) : colour;   // normale Bildschirme etwas heller
-    const auto offColour = colours::cyanOff.withAlpha (geo.small ? 0.55f : 1.0f);
-    float glowGrow = (geo.small ? 0.5f : 0.9f) / geo.scale;
-    float glowAlpha = 0.22f;
-    float dot = geo.dot;
-    if (fractionalScale)
-    {
-        // Ausgleich für 125 % / 150 % (siehe MaermelLook.h); Lücke zwischen den Punkten bleibt erhalten
-        dot = juce::jmin (geo.dot + 0.5f / geo.scale, geo.pitch - 0.6f / geo.scale);
-        onColour = onColour.brighter (0.3f);
-        glowGrow *= 1.4f;
-        glowAlpha = 0.32f;
-    }
+    // normale Bildschirme etwas heller
+    const auto onColour = geo.small && geo.scale < 1.5f ? colour.brighter (0.25f) : colour;
+    // Aus-Punkte (das dunkle Raster um die Zeichen) überall mit derselben Deckkraft. Bis 1.0.7 waren sie bei großer
+    // Darstellung (Retina) voll deckend; das Raster drängte sich dort vor und ließ die Schrift weicher wirken.
+    const auto offColour = colours::cyanOff.withAlpha (0.55f);
+    // Bei 125 % / 150 % gab es bis 1.0.7 einen Ausgleich (größere, hellere Punkte, kräftigeres Leuchten), weil die
+    // Punkte zwischen zwei Bildpunkten lagen und dunkel wirkten. Seit sie am Raster des Fensters liegen, ist er
+    // nicht mehr nötig – die Schrift sieht dort jetzt genau aus wie bei 100 %.
+    // Leuchten um jeden An-Punkt, in Bildpunkten: große Darstellung (Retina, ab 250 %) genau 1 ganzer Bildpunkt
+    // (bis 1.0.7: 0,9 – der Rand des Leuchtens lag damit zwischen zwei Pixeln und machte die Schrift weicher);
+    // kleine Darstellung ein halber Bildpunkt, so ist es auf normalen Bildschirmen abgestimmt.
+    const float glowGrow = (geo.small ? 0.5f : 1.0f) / geo.scale;
+    const float glowAlpha = 0.22f;
+    const float dot = geo.dot;
 
     // Liegt der ganze Text außerhalb des neu zu zeichnenden Bereichs, nichts zeichnen. Häufigster Fall: Der rote
     // MIDI-Streifen unter der Schrift wird beim Spielen 30-mal pro Sekunde neu gezeichnet; JUCE ruft dafür auch paint
@@ -565,7 +594,7 @@ void LookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, 
     const juce::String text = b.getButtonText();
     const auto area = b.getLocalBounds().reduced ((int) kButtonGlowMargin).toFloat();
 
-    // LOCK: Vorhängeschloss statt Text (25.10.2026, Variante „B2“ der Stilprobe): Körper als abgerundetes Rechteck,
+    // LOCK: Vorhängeschloss statt Text: Körper als abgerundetes Rechteck,
     // Bügel aus zwei kurzen Beinen und einem flachen, runden Bogen (nicht spitz – sonst wirkt es wie eine Tasche)
     if (b.getProperties()["icon"].toString() == "lock")
     {

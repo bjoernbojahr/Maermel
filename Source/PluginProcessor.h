@@ -226,15 +226,17 @@ private:
     {
     public:
         explicit InstrumentLoader (MaermelAudioProcessor& p) : juce::Thread ("Maermel Loader"), owner (p) {}
-        void request (const juce::File& file);                 // Datei laden (leer = entladen)
+        void request (const juce::File& file, bool liveReload = false);   // Datei laden (leer = entladen)
         void requestProject (const ProjectInstrument& wanted); // Projekt-Instrument suchen und laden
         bool hasNewerRequest() const;
+        void cancelForShutdown();                              // Message-Thread, im Destruktor des Prozessors
         void run() override;
     private:
         struct LoadRequest
         {
             enum class Kind { File, Project } kind = Kind::File;
             juce::File file;                 // Kind::File
+            bool liveReload = false;         // Kind::File: Neuladen durch Live-Edit (geänderte SFZ-Datei)
             ProjectInstrument project;       // Kind::Project
         };
         MaermelAudioProcessor& owner;
@@ -243,7 +245,7 @@ private:
         bool pending = false;
     };
 
-    void loadInstrumentNow (const juce::File& file);   // Loader-Thread; leere Datei = entladen
+    void loadInstrumentNow (const juce::File& file, bool liveReload = false);   // Loader-Thread; leere Datei = entladen
     // Loader-Thread (seit 1.0.4): Projekt-Instrument suchen, dann laden oder als nicht gefunden markieren
     void loadProjectInstrumentNow (const ProjectInstrument& wanted);
     bool prepareProjectInstrument (const juce::File& file, const ProjectInstrument& wanted, juce::String report);
@@ -264,7 +266,7 @@ private:
     // die Oberfläche den Wert aber gleichzeitig liest.
     std::atomic<bool> fixActive { false };
 
-    // Live-Edit (nur Message-Thread, außer liveReloadPending)
+    // Live-Edit (nur Message-Thread)
     bool liveEditActive = false;
     std::atomic<bool> logErrorsActive { false };   // auch vom Loader-Thread gelesen
     juce::File watchedFile;
@@ -272,7 +274,6 @@ private:
     juce::int64 watchedSize = -1, candidateSize = -1;
     bool candidatePending = false;
     int liveEditTicks = 0;
-    std::atomic<bool> liveReloadPending { false };   // das laufende Laden ist ein Live-Edit-Neuladen
     std::unique_ptr<juce::ChildProcess> editorProcess;
     void checkLiveEdit();
 
@@ -338,8 +339,8 @@ private:
     std::atomic<bool> shuttingDown { false };
     // Laufendes Laden abbrechen (seit 1.0.4): beim Beenden ODER sobald ein neuerer Auftrag wartet – dessen Ergebnis
     // würde sonst nach dem Laden ohnehin verworfen (z. B. beim Durchschalten großer Instrumente mit den Pfeiltasten).
-    // MemoryGuard::cancel zeigt hierauf. Gesetzt in request/requestProject, zurückgesetzt beim Übernehmen des
-    // nächsten Auftrags – beides unter requestLock, damit kein Abbruch verloren geht. Der Export nutzt weiter
+    // MemoryGuard::cancel zeigt hierauf. Gesetzt in request/requestProject und beim Beenden (cancelForShutdown),
+    // zurückgesetzt beim Übernehmen des nächsten Auftrags – alles unter requestLock, damit kein Abbruch verloren geht. Der Export nutzt weiter
     // nur shuttingDown.
     std::atomic<bool> abortCurrentLoad { false };
     // Datei des Instruments, das zuletzt an den Audio-Thread übergeben wurde (leer = keins). Nur im Lade-Thread

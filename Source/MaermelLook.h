@@ -55,8 +55,8 @@ float labelTextWidth (float height, const juce::String& text);
 void clearTextWidthCache();
 
 // Schwarzes „Plastikglas“ (Displays, Wertefelder, Tastengruppen)
-// Anzeige-Glas. topEdge: Höhe (Punkte) des dunklen Rands oben innen, unter dem der Glanz beginnt (seit 23.11.2026,
-// nach Björns Skizze): 1 für die kleinen Wertefelder, 2 für die Stimmenwahl, 3 für die Instrument-Anzeige.
+// Anzeige-Glas. topEdge: Höhe (Punkte) des dunklen Rands oben innen, unter dem der Glanz beginnt: 1 für die kleinen
+// Wertefelder, 2 für die Stimmenwahl, 3 für die Instrument-Anzeige.
 void drawGlass (juce::Graphics& g, juce::Rectangle<float> r, float radius, float topEdge = 1.0f);
 
 // Rote LED (an/aus) mit Leuchten
@@ -83,15 +83,19 @@ struct DotText
 {
     static constexpr float kPitch = 1.5f;   // logischer Punktabstand (Konzept: einheitlich 1,5)
 
-    // Fenstergröße mit Bruchteil (125 %, 150 %): Die Bedienelemente liegen dann teils auf halben Bildpunkten,
-    // jeder Punkt verteilt sich auf zwei Pixel und wirkt dunkler. Ausgleich: Punkte etwas größer und heller,
-    // Leuchten etwas kräftiger. Bei 100 % und 200 % unverändert. Wird vom Fenster bei jeder Größenänderung gesetzt.
-    static inline bool fractionalScale = false;
+    // Fenstergröße aus der Märmel-Einstellung (1 = 100 %), ohne Bildschirm- und Host-Faktor. Wird vom Fenster bei
+    // jeder Größenänderung gesetzt; die Einstellung gilt für alle Märmel-Fenster gemeinsam.
+    static inline float userScale = 1.0f;
 
     // Zeichnet Text; just = links/Mitte/rechts bezogen auf x. maxWidth > 0: zu lange Texte werden mit „...“
     // gekürzt. Rückgabe: true, wenn gekürzt wurde.
+    // owner: die Komponente, in deren paint gezeichnet wird. Bei Fenstergrößen mit Bruchteil (125 %, 150 %) liegt
+    // ihr Ursprung oft zwischen zwei Bildpunkten (z. B. x 397 · 1,25 = 496,25). Die Punkte werden deshalb am
+    // Bildpunktraster des ganzen Fensters ausgerichtet, nicht an dem der Komponente – sonst verteilt sich jeder
+    // Punkt auf zwei Pixel und wirkt unscharf. Ohne owner: Ausrichtung nur innerhalb der Komponente.
     static bool draw (juce::Graphics& g, const juce::String& text, float x, float topY, juce::Justification just,
-                      float maxWidth = 0.0f, juce::Colour colour = colours::cyan);
+                      float maxWidth = 0.0f, juce::Colour colour = colours::cyan,
+                      const juce::Component* owner = nullptr);
 
     // Höhe einer Zeile (8 Punkte) in logischen Punkten für den aktuellen Bildschirm
     static float lineHeight (juce::Graphics& g);

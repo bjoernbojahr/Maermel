@@ -281,6 +281,7 @@ SettingsComponent::SettingsComponent (MaermelAudioProcessor& p)
 
     velocityCurve.setSliderStyle (juce::Slider::LinearHorizontal);
     velocityCurve.setTextBoxStyle (juce::Slider::TextBoxRight, false, 60, 20);
+    velocityCurve.setRepaintsOnMouseActivity (false);   // kein Hover-Effekt im Aussehen, siehe attachSlider im Editor
     velocityCurve.setRange (-100.0, 100.0, 1.0);
     velocityCurve.setDoubleClickReturnValue (true, 0.0);
     velocityCurve.setValue (settings.getDoubleValue ("velocityCurve", 0.0) * 100.0, juce::dontSendNotification);

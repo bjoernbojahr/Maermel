@@ -7,6 +7,7 @@
 
 #include "SfzParser.h"
 #include "FileUtil.h"
+#include "NumberParsing.h"
 
 #include <algorithm>
 #include <cctype>
@@ -23,8 +24,8 @@ namespace maermel
 namespace
 {
 
-// Ein Opcode mit seiner Zeile in der Datei (seit 23.11.2026: Meldungen nennen die Zeile des Opcodes selbst, nicht
-// die der Region – ein fehlerhafter Wert in <group> wird so dort gefunden, wo er steht)
+// Ein Opcode mit seiner Zeile in der Datei (Meldungen nennen die Zeile des Opcodes selbst, nicht die der Region –
+// ein fehlerhafter Wert in <group> wird so dort gefunden, wo er steht)
 struct Opcode
 {
     std::string name, value;
@@ -55,7 +56,7 @@ bool isNameChar (char c)
 // Entfernt /* ... */ und // ... bis Zeilenende. Zeilenumbrüche bleiben erhalten,
 // damit Zeilennummern in Meldungen stimmen.
 // Zeilenenden vereinheitlichen: \r\n (Windows) → \n, einzelnes \r (klassisches Mac OS) → \n.
-// Seit 23.11.2026 als eigener Schritt vor dem Entfernen der Kommentare. Vorher wurde jedes \r zu \n, aus \r\n
+// Eigener Schritt vor dem Entfernen der Kommentare. Früher wurde jedes \r zu \n, aus \r\n
 // wurden also ZWEI Zeilenumbrüche – alle Zeilenangaben in „Loading notes“ lagen dann grob beim Doppelten. Bei
 // reinen \r-Dateien hätte ein //-Kommentar außerdem bis zum nächsten \n gereicht, also bis zum Dateiende.
 std::string unifyLineEnds (const std::string& text)
@@ -237,7 +238,7 @@ bool parseInt64 (const std::string& v, int64_t& out)
 bool parseFloat (const std::string& v, float& out)
 {
     char* endPtr = nullptr;
-    const double x = std::strtod (v.c_str(), &endPtr);
+    const double x = readNumber (v.c_str(), &endPtr);   // immer mit Punkt, unabhängig von der Locale des Hosts
     if (endPtr == v.c_str())
         return false;
     // „nan“, „inf“ oder Werte jenseits von float (z. B. 1e300) sind kein sinnvoller Opcode-Wert – wie ein
@@ -325,7 +326,7 @@ private:
     std::set<std::string> ignored, reportedHeaders, reportedUnknown, reportedWarnings;
 
     // Fertig angewendete Werte aus <global>, <master> und <group> – gemeinsame Vorlage für alle Regionen dieser
-    // Gruppe (seit 23.11.2026). Vorher wurden die oberen Ebenen für JEDE Region neu ausgewertet: bei großen
+    // Gruppe. Früher wurden die oberen Ebenen für JEDE Region neu ausgewertet: bei großen
     // Bibliotheken viele tausend String-Vergleiche mehr, und jede Warnung aus <group> erschien einmal je Region.
     // Ungültig, sobald sich eine obere Ebene ändert (neuer Header, neuer Opcode dort, octave_offset/note_offset);
     // neu aufgebaut wird sie erst bei der nächsten Region. Das Ergebnis ist gleich, weil die Region-Opcodes wie
@@ -406,8 +407,8 @@ private:
         float f = 0.0f;
 
         // Werte auf sinnvolle Bereiche begrenzen (SFZ-Spezifikation, großzügig): Unsinnswerte aus beschädigten
-        // oder fremden Dateien dürfen weder überlaufen noch die Tonhöhe ins Unendliche treiben (gefunden 26.10.2026
-        // beim Test mit zufällig veränderten Dateien: transpose=2327674 → Abspielposition unendlich).
+        // oder fremden Dateien dürfen weder überlaufen noch die Tonhöhe ins Unendliche treiben (gefunden beim
+        // Test mit zufällig veränderten Dateien: transpose=2327674 → Abspielposition unendlich).
         auto clampInt = [] (int64_t v, int64_t lo, int64_t hi) { return (int) std::min (hi, std::max (lo, v)); };
         auto clampFloat = [] (float v, float lo, float hi) { return std::min (hi, std::max (lo, v)); };
 
@@ -589,7 +590,7 @@ private:
         }
         else if (r.samplePath[0] == '*')
         {
-            // Eingebaute Generatoren der SFZ-Spezifikation (seit 23.11.2026): *silence ist verbreitet als Platzhalter,
+            // Eingebaute Generatoren der SFZ-Spezifikation: *silence ist verbreitet als Platzhalter,
             // z. B. für stumme Keyswitch- oder Release-Regionen – stillschweigend auslassen (klingt ja ohnehin nicht).
             // *sine, *saw, *square, *triangle, *noise … kann Märmel nicht erzeugen: einmal melden, aber nicht als
             // fehlendes Sample zählen (sonst erschiene „MISSING SAMPLES“, obwohl das Instrument in Ordnung ist).
@@ -603,7 +604,7 @@ private:
                           + std::to_string (r.seqLength) + " - region never plays (line " + std::to_string (regionLine) + ")");
             r.loKey = std::max (0, r.loKey);
             r.hiKey = std::min (127, r.hiKey);
-            // default_path nur vor relative Pfade setzen (seit 23.11.2026): vor "/Users/…" oder "C:/…" ergäbe es
+            // default_path nur vor relative Pfade setzen: vor "/Users/…" oder "C:/…" ergäbe es
             // einen unsinnigen Pfad wie "Samples//Users/…"
             if (! isAbsolutePath (r.samplePath))
                 r.samplePath = defaultPath + r.samplePath;
@@ -668,7 +669,7 @@ bool SfzParser::parseNote (const std::string& valueRaw, int octaveOffset, int no
 ParsedInstrument SfzParser::parse (const std::string& text)
 {
     ParserState state;
-    // UTF-8-Kennung (BOM, Bytes EF BB BF) am Anfang überspringen (seit 23.11.2026): Sie ist unsichtbar, würde aber den
+    // UTF-8-Kennung (BOM, Bytes EF BB BF) am Anfang überspringen: Sie ist unsichtbar, würde aber den
     // ersten Header verdecken – „<control>“ würde nicht erkannt, default_path ginge verloren und alle Samples
     // fehlten. Ältere Windows-Editoren (Notepad) schreiben sie.
     const bool hasBom = text.size() >= 3 && (unsigned char) text[0] == 0xEF

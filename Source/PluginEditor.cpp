@@ -41,7 +41,7 @@ constexpr float kLineLabel2 = 461.0f;   // untere Beschriftungslinie der unteren
 constexpr float kLfoDy      = 18.0f;    // LFO-Bedienteil
 
 // Kopfzeile
-constexpr float kGx = 15.0f;            // Stimmenwahl; seit 15.10.2026 1 Punkt weiter links (Rahmen darunter 3 Punkte schmaler)
+constexpr float kGx = 15.0f;            // Stimmenwahl
 constexpr float kBx = 7.5f;             // LOCK/LOAD/SAVE
 const juce::Rectangle<float> kDisplay (397.0f, 10.0f, 321.0f, 36.0f);
 const juce::Rectangle<float> kLogo (950.0f, 10.0f, 72.0f, 32.0f);   // Klickfläche des Schriftzugs (About)
@@ -51,8 +51,8 @@ const juce::Rectangle<float> kAtWheelButton (15.0f, 17.0f, 61.0f, 22.0f);
 const juce::Rectangle<int> kAtWheelLedArea (30, 0, 31, 18);
 const juce::Rectangle<int> kEditLedArea (864, 0, 30, 18);           // rote LED über EDIT (Live-Edit)
 
-// Menüs innerhalb des Plugin-Fensters öffnen statt als eigene Fenster (entschieden 15.10.2026, in Reaper und Logic
-// getestet: Untermenüs klappen korrekt um und werden nicht mehr verdeckt; Farben passen besser zum Plugin).
+// Menüs innerhalb des Plugin-Fensters öffnen statt als eigene Fenster (in Reaper und Logic getestet: Untermenüs
+// klappen korrekt um und werden nicht mehr verdeckt; Farben passen besser zum Plugin).
 //   true  = innerhalb des Fensters (kein Verdecken von Untermenüs durch die DAW; Menüs bleiben im Fensterrahmen,
 //           lange Listen werden gescrollt)
 //   false = wie bisher eigene Fenster (dürfen über das Plugin-Fenster hinausragen)
@@ -102,7 +102,7 @@ MaermelAudioProcessorEditor::MaermelAudioProcessorEditor (MaermelAudioProcessor&
 
     // ---------------- Kopfzeile ----------------
     // GLIDE gehört zu LEG/MON: näher an der Stimmenwahl als an AT→WHEEL (ohne Schriftzug – Klick zeigt Name und Wert)
-    addKnob (glide, maermel::ids::glide, "GLIDE", 111.0f, 28.0f, 12.0f);   // mit der Stimmenwahl 1 Punkt nach links (15.10.2026)
+    addKnob (glide, maermel::ids::glide, "GLIDE", 111.0f, 28.0f, 12.0f);
 
     // AT→WHEEL je Instrument: Aftertouch wirkt wie das Modulationsrad (zusätzlich zur globalen Einstellung)
     placeButton (atWheelButton, kAtWheelButton);
@@ -157,8 +157,8 @@ MaermelAudioProcessorEditor::MaermelAudioProcessorEditor (MaermelAudioProcessor&
     placeButton (editButton, { 859.5f, 17.0f, 37.0f, 22.0f });
     placeButton (pathButton, { 902.5f, 17.0f, 37.0f, 22.0f });
 
-    // LOCK (bis 25.10.2026 „FIX“): rote LED darüber (statt blauem Leuchten der Taste), solange Einstellungen
-    // erhalten bleiben; auf der Taste ein gezeichnetes Vorhängeschloss statt Text (siehe MaermelLook)
+    // LOCK (in frühen Versionen „FIX“, daher fixButton): rote LED darüber (statt blauem Leuchten der Taste), solange
+    // Einstellungen erhalten bleiben; auf der Taste ein gezeichnetes Vorhängeschloss statt Text (siehe MaermelLook)
     fixButton.setClickingTogglesState (true);
     fixButton.setToggleState (audioProcessor.isFixActive(), juce::dontSendNotification);
     fixButton.getProperties().set ("ledOnly", true);
@@ -216,7 +216,7 @@ MaermelAudioProcessorEditor::MaermelAudioProcessorEditor (MaermelAudioProcessor&
     addValueBox (fine,   186.0f, kLineValue, 40.0f, shortValue);
 
     addKnob (keyShift, "keyshift", "KEYSHIFT", 255.0f, kKnobTop, 17.0f);
-    addKnob (velOffset, "veloffset", "VEL OFFSET", 322.0f, kKnobTop, 17.0f);   // früher stand hier LO-FI (bis 07.10.2026)
+    addKnob (velOffset, "veloffset", "VEL OFFSET", 322.0f, kKnobTop, 17.0f);
     addValueBox (keyShift,  255.0f, kKnobTop + 27.0f, 40.0f, shortValue);
     addValueBox (velOffset, 322.0f, kKnobTop + 27.0f, 40.0f, shortValue);
     addKnob (pitchBend,  "pitchbend",  "P.BEND",          255.0f, kKnobLow, 17.0f);
@@ -251,7 +251,7 @@ MaermelAudioProcessorEditor::MaermelAudioProcessorEditor (MaermelAudioProcessor&
 
     // ---------------- Amp ----------------
     // LO-FI/CHORUS (oberer Knopf)
-    addKnob (crush, maermel::ids::lofi, "LO-FI", 856.0f, kKnobTop, 17.0f);   // früher „Crush“; seit 07.10.2026 hier oben (an der Stelle von PAN)
+    addKnob (crush, maermel::ids::lofi, "LO-FI", 856.0f, kKnobTop, 17.0f);   // früher „Crush“ (daher der Name)
     addValueBox (crush, 856.0f, kKnobTop + 27.0f, 40.0f, [] (juce::Slider& s) { return juce::String (juce::roundToInt (s.getValue())); });
     // Eingabefeld (Doppelklick) mit Modus und Samplerate dieser Instanz statt der globalen Werte für die
     // DAW-Anzeige – sonst las eine Lo-Fi-Instanz z. B. Prozent, wenn eine andere auf Chorus stand (seit 1.0.3).
@@ -260,11 +260,16 @@ MaermelAudioProcessorEditor::MaermelAudioProcessorEditor (MaermelAudioProcessor&
     {
         return MaermelAudioProcessor::lofiText ((float) v, audioProcessor.isChorusMode(), audioProcessor.getSampleRate());
     };
+    // Eingabe: Das Wertefeld zeigt in beiden Modi den Anteil 0 … 100 (ohne Einheit), und seit 1.0.8 öffnet das
+    // Eingabefeld mit genau diesem Text. Eine Zahl ohne Einheit ist deshalb immer der Anteil. Nur wer ausdrücklich
+    // „bit“ dazuschreibt (z. B. „13 bit“), gibt im Lo-Fi-Modus die Bittiefe ein. Die DAW nutzt ihre eigene Umrechnung
+    // (crushText/lofiValueFromText im Prozessor) und ist davon nicht betroffen.
     crush.valueFromTextFunction = [this] (const juce::String& t)
     {
-        return (double) MaermelAudioProcessor::lofiValueFromText (t, audioProcessor.isChorusMode());
+        const bool bits = ! audioProcessor.isChorusMode() && t.containsIgnoreCase ("bit");
+        return (double) MaermelAudioProcessor::lofiValueFromText (t, ! bits);   // false = Bit-Kennlinie, true = Anteil
     };
-    // Statt der Beschriftung LO-FI ein Umschalter LO-FI/CHORUS (26.10.2026); der Regler steuert den Anteil des gewählten
+    // Statt der Beschriftung LO-FI ein Umschalter LO-FI/CHORUS; der Regler steuert den Anteil des gewählten
     // Effekts. Die Anzeige beim Drehen richtet sich nach dem Effekt.
     shownChorus = audioProcessor.isChorusMode();
     fxButton.setButtonText (shownChorus ? "CHORUS" : "LO-FI");
@@ -434,6 +439,14 @@ MaermelAudioProcessorEditor::~MaermelAudioProcessorEditor()
 void MaermelAudioProcessorEditor::attachSlider (juce::Slider& s, const juce::String& id, const juce::String& displayName)
 {
     s.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+
+    // JUCE zeichnet jeden Slider standardmäßig neu, sobald die Maus hinein- oder herausfährt (für Hover-Effekte).
+    // Märmels Drehknöpfe und Fader sehen mit und ohne Maus gleich aus (drawRotarySlider/drawLinearSlider fragen den
+    // Mauszustand nicht ab) – das Neuzeichnen samt Hintergrund-Ausschnitt wäre reine Arbeit ohne sichtbare Wirkung.
+    // Ziehen, Klicken und Wertänderungen zeichnen den Regler weiterhin neu. Die Taster bleiben unverändert: Sie hellen
+    // beim Überfahren sichtbar auf.
+    s.setRepaintsOnMouseActivity (false);
+
     addAndMakeVisible (s);
     sliderAttachments.push_back (std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (audioProcessor.parameters, id, s));
 
@@ -445,7 +458,7 @@ void MaermelAudioProcessorEditor::attachSlider (juce::Slider& s, const juce::Str
 
     // Beim Bedienen erscheint Name und Wert im Display (nicht bei Automation, Instrumentwechsel, Preset oder MIDI) –
     // schon beim bloßen Anklicken, ohne etwas zu verstellen (wichtig für Regler ohne Beschriftung wie GLIDE).
-    // Bis 16.10.2026 genügte es, dass die Maus über dem Regler stand – dann erschien nach einem Instrumentwechsel
+    // Früher genügte es, dass die Maus über dem Regler stand – dann erschien nach einem Instrumentwechsel
     // z. B. „AMP ENV A 1.19 ms“ statt des Instrumentnamens.
     s.onValueChange = [this, &s, displayName]
     {
@@ -466,12 +479,13 @@ namespace
 // Regelweg beim Ziehen (Pixel Mausweg für den ganzen Wertebereich), siehe Einstellung „Mouse and trackpad“.
 // Option an („Same drag distance for all controls“): alle Regler 250 Pixel – der Standardwert von JUCE, so wie
 // Märmel bis 1.0.5 reagierte; auf dem Trackpad angenehm fein.
-// Option aus (Standard seit 1.0.6): Fader folgen der Maus 1:1, Drehknöpfe kürzer wie in den meisten Plug-ins,
-// Cutoff etwas länger als die übrigen Knöpfe, weil er einen sehr großen Bereich überstreicht und oft fein
-// nachgestellt wird.
+// Option aus (Standard seit 1.0.6): Fader folgen der Maus 1:1, Drehknöpfe kürzer wie in den meisten Plug-ins.
+// Cutoff und die beiden LFO-Raten etwas länger als die übrigen Knöpfe: Sie überstreichen einen sehr großen Bereich
+// (Cutoff über die Oktaven, LFO-Rate von DC bis zu schnellen Raten bzw. alle Notenwerte) und werden oft fein
+// nachgestellt.
 constexpr int kSameDragDistance = 250;
-constexpr int kKnobDragDistance = 140;
-constexpr int kCutoffDragDistance = 200;
+constexpr int kKnobDragDistance = 140;          // alle übrigen Drehknöpfe
+constexpr int kCutoffLFODragDistance = 200;     // Cutoff und LFO-Rate (POLY und MONO)
 
 // Strecke, auf der JUCE den Griff eines Faders zeichnet: Abstand zwischen der Griffposition beim kleinsten und beim
 // größten Wert. Wird bei JUCE abgefragt statt selbst ausgerechnet – so stimmt sie immer, unabhängig von
@@ -516,7 +530,13 @@ void MaermelAudioProcessorEditor::addKnob (juce::Slider& s, const juce::String& 
     const float side = 2.0f * (radius + 7.0f);
     s.setBounds (juce::Rectangle<float> (side, side).withCentre ({ cx, cy }).toNearestInt());
     attachSlider (s, id, displayName);
-    setDragDistanceOnDrag (s, library->getSettings(), (&s == &cutoff) ? kCutoffDragDistance : kKnobDragDistance);
+
+    // Längerer Regelweg für Cutoff und die LFO-Raten, sonst der normale Knopf-Weg
+    bool longDrag = (&s == &cutoff);
+    for (auto& lfo : lfos)
+        if (&s == &lfo.rate)
+            longDrag = true;
+    setDragDistanceOnDrag (s, library->getSettings(), longDrag ? kCutoffLFODragDistance : kKnobDragDistance);
 }
 
 void MaermelAudioProcessorEditor::addVFader (juce::Slider& s, const juce::String& id, const juce::String& displayName,
@@ -1181,8 +1201,7 @@ void MaermelAudioProcessorEditor::showAbout()
 void MaermelAudioProcessorEditor::applyScale()
 {
     const float scale = hostScale * userScale;
-    // Punktmatrix: Ausgleich bei Größen mit Bruchteil (125 %, 150 %), damit sie nicht dunkler wirkt
-    DotText::fractionalScale = std::abs (scale - std::round (scale)) > 0.01f;
+    DotText::userScale = userScale;   // Punktschrift: bei 100 % auf jedem Bildschirm gleich groß (MaermelLook.cpp)
     clearTextWidthCache();   // sicherheitshalber neu messen (Breiten sind in logischen Punkten, kosten wenig)
     AudioProcessorEditor::setScaleFactor (scale);   // skaliert alles, Positionen bleiben gleich
     repaint();
@@ -1336,8 +1355,8 @@ void MaermelAudioProcessorEditor::paint (juce::Graphics& g)
     drawLabel (g, juce::String::fromUTF8 ("Märmel"), 1018.0f, 15.0f, 21.0f, juce::Justification::right, colours::red, true);
 
     // ---------------- Sample Start and Tune ----------------
-    // Rechter Rand 3 Punkte weiter links (15.10.2026): Abstand zu FILTER jetzt 13 wie FILTER zu AMP (vorher 10);
-    // die Knopf-Spalten KEYSHIFT/P.BEND und VEL OFFSET/WHEEL LFO dafür 3 Punkte nach rechts (252 → 255, 319 → 322)
+    // Abstand zum Rahmen FILTER 13 Punkte, wie FILTER zu AMP; die Knopf-Spalten KEYSHIFT/P.BEND (255) und
+    // VEL OFFSET/WHEEL LFO (322) sind darauf abgestimmt
     drawFrame (g, { 14.0f, 60.0f, 358.0f, 225.0f }, "SAMPLE START AND TUNE");
     drawLabel (g, "START", 42.0f, 229.0f, 11.0f);
     drawLabel (g, "VEL", 84.0f, 229.0f, 11.0f);

@@ -107,7 +107,7 @@ ChunkKind kindFromSignature (int32_t sig) noexcept
 ChunkKind kindFromPosition (int index, const Instrument& inst) noexcept
 {
     // Die Anzahlen stammen aus dem Dateikopf und sind nicht vertrauenswürdig (beschädigte Datei): negative Werte
-    // als 0 behandeln und in 64 Bit addieren, sonst kann die Summe überlaufen (gefunden beim Fuzzing, 30.10.2026).
+    // als 0 behandeln und in 64 Bit addieren, sonst kann die Summe überlaufen (gefunden beim Fuzzing).
     const int64_t zones   = std::max (0, inst.declaredZones);
     const int64_t groups  = std::max (0, inst.declaredGroups);
     const int64_t samples = std::max (0, inst.declaredSamples);
@@ -149,8 +149,10 @@ void readZone (const ByteReader& r, Zone& z)
 
     z.loopCrossfade  = r.s32 (f (96));
     z.loopTune       = r.s8 (f (100));
+    // Loop-Optionen als Bits: 1 = Loop an, 2 = Equal Power, 4 = Play to End on Release. Nur Bit 0 schaltet den Loop
+    // (bis 1.0.7: jeder Wert > 0 – eine Zone mit Loop aus, aber Equal Power oder „Play to End“ loopte fälschlich).
     const int loopMode = r.u8 (f (101));
-    z.loopEnabled    = loopMode > 0;
+    z.loopEnabled    = (loopMode & 1) != 0;
     z.loopEqualPower = (loopMode & 2) != 0;
     z.transpose      = r.s8 (f (148));
     z.output         = r.u8 (f (150));
@@ -300,13 +302,15 @@ bool Parser::parse (const uint8_t* data, size_t size, Instrument& out, std::stri
 
         const size_t chunkSize = (size_t) dataSize + 84;
 
-        // 0x0B im unteren Byte des Felds an Offset 12 = von Logic als gelöscht markiertes Objekt.
-        // Neuere Logic-Versionen setzen zusätzlich Bits in den oberen Bytes (gesehen: 0xC000000B bei
-        // Zonen, 0x4000000B bei einer Gruppe), deshalb nur das untere Byte vergleichen. Bis 1.0.6
-        // wurde der ganze Wert mit 0x0B verglichen; gelöschte Zonen solcher Dateien klangen mit.
+        // Feld an Offset 12, unteres Byte: Bit 0x08 = von Logic als gelöscht markiertes Objekt; die Bits 0x01/0x02
+        // sind der Auswahlzustand im Editor. Vorkommende Werte (Auswertung von rund 15.000 EXS-Dateien): 0–3 für
+        // normale, 0x08, 0x0A und 0x0B für gelöschte Zonen und Gruppen. In Logic geprüft: Eine Zone mit 0x08 fehlt in
+        // der Zonenliste. Die oberen Bytes setzen neuere Logic-Versionen zusätzlich (z. B. 0xC000000B) – sie zählen
+        // hier nicht. Bis 1.0.6 wurde der ganze Wert mit 0x0B verglichen, in 1.0.7 das untere Byte mit 0x0B;
+        // gelöschte Objekte mit 0x08 oder 0x0A klangen deshalb noch mit.
         // Das Objekt wird trotzdem eingelesen und nur markiert, sonst verschieben sich
         // die Indizes aller folgenden Gruppen bzw. Samples.
-        const bool deleted = (r.s32 (pos + 12) & 0xFF) == 0x0B;
+        const bool deleted = (r.s32 (pos + 12) & 0x08) != 0;
 
         const ChunkKind kind = out.usedSignatureTypes ? kindFromSignature (r.s32 (pos))
                                                       : kindFromPosition (index, out);

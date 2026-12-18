@@ -38,6 +38,7 @@ struct ExsConversion
     std::vector<Copy> copies;            // nur wenn Samples kopiert werden sollen
 
     int found = 0, missing = 0;
+    int incompatibleNames = 0;           // ohne Kopie: Sample-Pfade mit '=', '<' oder '>' (siehe compatibleFileName)
     std::vector<std::string> warnings;
     bool cancelled = false;              // über das Abbruch-Flag abgebrochen (Ergebnis unbrauchbar)
 };

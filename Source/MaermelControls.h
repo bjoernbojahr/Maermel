@@ -71,6 +71,7 @@ private:
     std::function<juce::String (juce::Slider&)> format;
     std::unique_ptr<juce::TextEditor> editor;
     juce::String lastText;                   // zuletzt gezeichneter Text (für refresh)
+    juce::String editStartText;              // Text beim Öffnen des Eingabefelds (unverändert = nichts übernehmen)
 };
 
 // ---------------------------------------------------------------------------

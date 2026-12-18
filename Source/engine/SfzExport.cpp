@@ -144,7 +144,7 @@ SfzExportPlan planSfzExport (const std::string& sfzTextIn, const std::string& sf
     SfzExportPlan plan;
     // Die Steuerzeichen der Platzhalter (kOpen/kClose) dürfen im Originaltext nicht vorkommen – sonst hielte
     // fillExportText sie für Platzhalter. In SFZ haben sie keine Bedeutung; sie werden zu Leerzeichen
-    // (gefunden 26.10.2026 beim Test mit zufällig beschädigten Dateien).
+    // (gefunden beim Test mit zufällig beschädigten Dateien).
     std::string sfzText = sfzTextIn;
     for (char& c : sfzText)
         if (c == kOpen || c == kClose)
@@ -232,7 +232,9 @@ SfzExportPlan planSfzExport (const std::string& sfzTextIn, const std::string& sf
                 else
                 {
                     const size_t slash = source.find_last_of ('/');
-                    const std::string base = slash == std::string::npos ? source : source.substr (slash + 1);
+                    // Im Samples-Ordner ohne '=', '<', '>' (siehe compatibleFileName); die Originale bleiben unverändert
+                    const std::string base = compatibleFileName (slash == std::string::npos ? source
+                                                                                             : source.substr (slash + 1));
                     int number = 1;
                     while (usedNames.count (lower (numberedFileName (base, number))) != 0) ++number;
                     const std::string fileName = numberedFileName (base, number);
@@ -264,7 +266,7 @@ SfzExportPlan planSfzExport (const std::string& sfzTextIn, const std::string& sf
 std::string fillExportText (const SfzExportPlan& plan, const std::string& samplesFolder,
                             const std::vector<std::string>& finalNames)
 {
-    // Seit 15.10.2026 (Wunsch von Björn): Alle Samples liegen im Samples-Ordner – der gemeinsame Teil steht einmal
+    // Alle Samples liegen im Samples-Ordner – der gemeinsame Teil steht einmal
     // als default_path im <control>-Bereich, die Regionen nennen nur noch den Dateinamen (besser lesbar).
     std::string out;
     out.reserve (plan.text.size() + 32 * finalNames.size() + samplesFolder.size() + 32);

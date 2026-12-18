@@ -13,11 +13,13 @@ This avoids problems with the "ä" in any operating system, DAW or file system.
 
 | What | Version |
 | --- | --- |
-| JUCE (with Projucer) | JUCE 9.0.6 – used under the GNU AGPL v3 |
+| JUCE (with Projucer) | JUCE 9.0.6 or newer (release builds use 9.0.7) – used under the GNU AGPL v3 |
 | C++ standard | C++17 (no newer language features, no `std::filesystem`) |
 | macOS | Xcode 13 or later; deployment target macOS 10.11 |
 | Windows | Visual Studio 2022 or later |
 | Linux | GCC with `make`; Ubuntu 22.04 or newer recommended (see below) |
+
+Do not use JUCE versions before 9.0.6: with 9.0.5, Märmel does not run on macOS 10.13 High Sierra and 10.14 Mojave.
 
 No other third-party libraries are needed. The sound engine (`Source/engine`) is plain C++17
 without any JUCE dependency; only the plugin, MIDI and user-interface layer uses JUCE.
@@ -148,16 +150,14 @@ build system.
 ## 5. Engine tests (without JUCE)
 
 The folder `tests/` contains small command-line programs that test the sound engine directly, together
-with their test data. They need only a C++17 compiler, no JUCE. Each program is built together with the
+with their test data. They cover the engine as a whole (rendering, voices, loader, export); regression tests for
+single bugs are kept separately by the maintainer and are not part of the repository. They need only a C++17 compiler, no JUCE. Each program is built together with the
 engine sources – from the project folder, for example on macOS or Linux:
 
     g++ -std=c++17 -O2 -Wall -Wextra -ISource/engine -ISource \
         tests/stucktest.cpp Source/engine/*.cpp Source/engine/exs/*.cpp -o stucktest
 
-(On macOS `clang++` works the same way.) `texttest` and `envlfotest` need only their own file:
-
-    g++ -std=c++17 -O2 tests/texttest.cpp -o texttest
-    g++ -std=c++17 -O2 -ISource/engine tests/envlfotest.cpp -o envlfotest
+(On macOS `clang++` works the same way.)
 
 Run the programs from inside the `tests` folder, so the relative sample paths of the test instruments
 are found:
@@ -166,18 +166,11 @@ are found:
 | --- | --- | --- |
 | `stucktest` | thousands of random note sequences – no voice may keep hanging | `stucktest layer/layer-test.sfz offby/offby-test.sfz xfade/xfade-test.sfz` |
 | `layertest` | voice limit counts notes, layers are never cut in half | `layertest layer/layer-test.sfz` |
-| `eqspacetest` | Parser: spaces around `=` (`key =66`), file names with spaces or `=` stay intact | `eqspacetest` |
-| `envlfotest` | Decay 0 without a click, LFO ↔ DC switch glides and DC ends exactly at ±1 | `envlfotest` |
-| `resettest` | CC121 "Reset All Controllers": pedal-held notes end, held keys keep sounding | `resettest layer/layer-test.sfz` |
-| `offbytest` | `group` / `off_by` (e.g. closed hi-hat stops the open one) | `offbytest offby/offby-test.sfz` |
-| `texttest` | typing values into the value fields | `texttest` |
-| `headertest` | reading root key and loop directly from WAV/AIFF headers, compared with full loading | `headertest doppelchunks/*.wav doppelchunks/*.aif` |
 | `veltest` | velocity curves and offsets | `veltest` |
 | `locatortest` | finding an instrument of a DAW project on another computer | `locatortest` |
 | `exporttest` | "Export instrument…" (rewrite SFZ, collect samples) | `exporttest instrument.sfz targetfolder name` |
 | `sfzrender` | plays an SFZ file from an event list and writes a WAV file – to listen to the engine without a DAW | `sfzrender xfade/xfade-test.sfz xfade/ev-pedal.txt out.wav` |
 | `sfzinfo` | shows what Märmel reads from an SFZ file | `sfzinfo layer/layer-test.sfz` |
-| `ratechangetest` | Lo-Fi after a sample-rate change sounds exactly like a fresh start at the new rate | `ratechangetest layer/layer-test.sfz` |
 
 Each program prints its result at the end (in German), for example `Alle Prüfungen bestanden`
 ("all checks passed"), `0 Fehler` ("0 errors"), `0 Abweichung(en)` ("0 deviations") or – for `stucktest` –
@@ -193,20 +186,12 @@ with one command line:
     g++ -std=c++17 -O2 -Wall -Wextra tests/samplecorpus.cpp -o samplecorpus
     g++ -std=c++17 -O2 -Wall -Wextra -ISource/engine -ISource tests/loadercompare.cpp tests/legacy/SampleFile103.cpp Source/engine/*.cpp Source/engine/exs/*.cpp -o loadercompare
     g++ -std=c++17 -O1 -g -fsanitize=address,undefined -Wall -Wextra -ISource/engine -ISource tests/loaderfuzz.cpp tests/legacy/SampleFile103.cpp Source/engine/*.cpp Source/engine/exs/*.cpp -o loaderfuzz
-    g++ -std=c++17 -O2 -Wall -Wextra -ISource/engine -ISource tests/padded24test.cpp Source/engine/*.cpp Source/engine/exs/*.cpp -o padded24test
-    g++ -std=c++17 -O2 -Wall -Wextra -pthread -ISource/engine -ISource tests/canceltest.cpp Source/engine/*.cpp Source/engine/exs/*.cpp -o canceltest
 
 | Program | What it checks | Example (in the project folder) |
 | --- | --- | --- |
 | `samplecorpus` | creates WAV/AIFF test files: all bit depths and variants, loops, root keys, damaged files; `gross` adds three files of about 100 MB | `mkdir -p /tmp/korpus && ./samplecorpus /tmp/korpus gross` |
 | `loadercompare` | current loader against the frozen 1.0.3 loader; intended differences are listed in `tests/loadercheck.h` | `./loadercompare -q /tmp/korpus/*` |
 | `loaderfuzz` | changes the test files at random (fixed seed, repeatable) and compares both loaders; built with sanitizers it also finds memory errors | `./loaderfuzz 1 3000 /tmp/fuzz /tmp/korpus/*` |
-| `padded24test` | 24-bit samples in 4-byte containers: alignment is detected over the first 30 seconds | `mkdir -p /tmp/p24 && ./padded24test /tmp/p24` |
-| `canceltest` | loading stops quickly when the plugin is closed (cancel flag), memory is released | `./canceltest /tmp/korpus/gross_*.wav` |
-
-`headertest` also compares against the 1.0.3 behaviour; the small differences it accepts are explained in
-the file itself. To check for threading problems, `canceltest` can additionally be built with
-`-fsanitize=thread` instead of `-O2`.
 
 ### Voice benchmark and cross-check renders (since 1.0.5)
 
@@ -235,6 +220,27 @@ of a note, sustain pedal, pitch bend, glide and a loop of only 8 frames (step lo
     ../../sfzrender sustain.sfz ev_glide.txt /tmp/glide.wav 48000
 
 Render the same files with the previous version and compare them byte for byte (`cmp`).
+
+### Filter bank (since 1.0.8)
+
+Since 1.0.8 the filters of four voices (or channels) are computed together with SSE2 (Intel/AMD) or NEON (ARM 64-bit),
+see `Source/engine/FilterBank4.h` and `Source/engine/Vec4.h`. Each lane computes the steps of `Filter::process` in
+the same order. `Filter::process` stays the reference; the few cases in which the bank uses it directly are listed at
+the top of `FilterBank4.h`.
+
+On ARM, `a * b + c` is computed as one fused multiply-add (FMA, `Vec4MulAdd`) for speed. This changes results only in
+the last bit (around -120 dB, not distinguishable in blind listening tests). Intel/AMD release builds target x86-64
+without FMA instructions and are bit-identical to `Filter::process`.
+
+The preprocessor switch `MAERMEL_SIMD_FILTER=0` (Projucer: Preprocessor Definitions) runs every channel through
+`Filter::process` – slower, for comparison and debugging only. Without FMA both builds must give the same
+`voicebench` checksums.
+
+    g++ -std=c++17 -O2 -Wall -Wextra tests/FilterBankTest.cpp -o FilterBankTest
+    ./FilterBankTest
+
+Without FMA (Intel/AMD) the test requires bit-identical results. With FMA (ARM, or x86 built with `-mfma`) it checks
+that the deviation per block stays at least 80 dB below the signal and prints the largest deviation it found.
 
 ### Check for float/double conversions
 
@@ -270,10 +276,6 @@ Test data:
 - `offby/`, `xfade/` – test instruments for `group`/`off_by` and for crossfades by velocity, modulation
   wheel and sustain pedal. `xfade/pruefen.py` measures the level of single frequencies in a rendered file,
   e.g. `python3 xfade/pruefen.py out.wav 220,660 0.2,0.7,1.2`.
-- `doppelchunks/`, `fuellbyte/`, `umbenannt/` – damaged or unusual files (duplicate chunks, missing pad
-  bytes, renamed instrument folder). Run `python3 erzeugen.py` in the folder first; the `LIESMICH.md`
-  (German) in each folder explains the expected result.
-- `pedalwechsel/` – an event list for a typical piano pedal change; works with any instrument.
 
 Two Python scripts:
 

@@ -36,8 +36,34 @@ inline constexpr const char* kPathSeparators = "/";
 inline bool isPathSeparator (char c) noexcept { return c == '/'; }
 #endif
 
+// Dateinamen für Dateien, die Märmel selbst schreibt (Export, EXS-Umwandlung mit Kopie der Samples): '=', '<' und '>'
+// werden zu '_'. Märmel liest solche Namen, andere SFZ-Player oft nicht – '=' trennt Opcode und Wert, '<' und '>'
+// umschließen Header. Gilt NUR für neu geschriebene Dateien und Ordner; Dateien, die Märmel nur liest (Samples, SFZ,
+// SFZP, Pfade), werden nie umbenannt. '$' bleibt bewusst erhalten (wird in Libraries als Trennzeichen benutzt).
+// Alle drei Zeichen sind ASCII – UTF-8-Namen (Umlaute usw.) bleiben unverändert.
+inline bool isIncompatibleNameChar (char c) noexcept
+{
+    return c == '=' || c == '<' || c == '>';
+}
+
+inline std::string compatibleFileName (std::string name)
+{
+    for (char& c : name)
+        if (isIncompatibleNameChar (c))
+            c = '_';
+    return name;
+}
+
+inline bool hasIncompatibleNameChars (const std::string& name) noexcept
+{
+    for (char c : name)
+        if (isIncompatibleNameChar (c))
+            return true;
+    return false;
+}
+
 // "/Users/..." (macOS, Linux) oder "C:/..." (Windows): absoluter Pfad, nicht relativ zur SFZ-Datei auflösen.
-// Gemeinsam für Parser (default_path) und Loader (seit 23.11.2026, vorher nur in Instrument.cpp).
+// Gemeinsam für Parser (default_path) und Loader (früher nur in Instrument.cpp).
 inline bool isAbsolutePath (const std::string& p)
 {
     if (! p.empty() && isPathSeparator (p[0]))   // auch Windows-Netzwerkpfade "\\server\..."
@@ -135,7 +161,7 @@ inline std::string decomposed (const std::string& utf8)
 } // namespace unicode
 
 #ifndef _WIN32
-// Rückfall ohne Rücksicht auf Groß/klein (seit 15.10.2026): Linux und Mac-Laufwerke mit Unterscheidung von Groß/klein
+// Rückfall ohne Rücksicht auf Groß/klein: Linux und Mac-Laufwerke mit Unterscheidung von Groß/klein
 // finden "piano_c4.wav" sonst nicht, wenn die Datei "Piano_C4.WAV" heißt – häufig bei älteren SFZ-Dateien (z. B. von
 // Cakewalk komplett klein geschrieben). Jeder Pfadteil, der so nicht existiert, wird im übergeordneten Ordner ohne
 // Rücksicht auf Groß/klein (ASCII und westeuropäische Sonderzeichen wie Ö/ö) und Unicode-Form gesucht. Liefert den tatsächlichen Pfad oder "" (nicht gefunden).
@@ -217,8 +243,8 @@ inline void openForReading (std::ifstream& file, const std::string& utf8Path)
         file.open (std::filesystem::u8path (p), std::ios::binary);
        #else
         // Nur normale Dateien: Unter macOS und Linux lässt sich auch ein ORDNER „öffnen“ (z. B. „sample=Piano
-        // Samples/“ ohne Dateinamen); seine „Größe“ wäre dann ein Unsinnswert (gefunden 26.10.2026 beim Test mit
-        // zufällig beschädigten SFZ-Dateien). Unter Windows schlägt das Öffnen eines Ordners ohnehin fehl.
+        // Samples/“ ohne Dateinamen); seine „Größe“ wäre dann ein Unsinnswert (gefunden beim Test mit zufällig
+        // beschädigten SFZ-Dateien). Unter Windows schlägt das Öffnen eines Ordners ohnehin fehl.
         struct stat info {};
         if (::stat (p.c_str(), &info) == 0 && ! S_ISREG (info.st_mode))
             return false;

@@ -73,7 +73,7 @@ ExsConversion convertExsToSfz (const std::string& exsPath, const std::string& sa
     }
 
     // Loop Tune (EXS-Eigenheit, in SFZ nicht vorgesehen): Märmel spielt es nicht, warnt aber in „Loading notes“
-    // (seit 16.10.2026, wie Björns Sample Mapper). Im SFZ steht es zusätzlich als Kommentar (SFZWriter).
+    // (wie der Sample Mapper). Im SFZ steht es zusätzlich als Kommentar (SFZWriter).
     {
         std::vector<std::string> names;
         for (const auto& z : exsInstrument.zones)
@@ -98,7 +98,7 @@ ExsConversion convertExsToSfz (const std::string& exsPath, const std::string& sa
         }
     }
 
-    // Gruppe und Zone zusammenführen (seit 30.10.2026): Zonen, die im EXS24 nie erklingen (Bereiche ohne
+    // Gruppe und Zone zusammenführen: Zonen, die im EXS24 nie erklingen (Bereiche ohne
     // Überschneidung, Pan von Gruppe und Zone heben sich auf) oder deren Lautstärke begrenzt werden musste,
     // in „Loading notes“ melden. Der SFZWriter lässt nie erklingende Zonen weg (nur ein Kommentar im SFZ).
     {
@@ -177,20 +177,25 @@ ExsConversion convertExsToSfz (const std::string& exsPath, const std::string& sa
 
         if (copy)
         {
-            std::string target = fileNameOf (full);
+            // Kopie: Name ohne '=', '<', '>' (andere SFZ-Player lesen ihn sonst nicht), dann eindeutig machen.
+            // So bekommen auch „a=b.wav“ und „a_b.wav“ aus verschiedenen Ordnern verschiedene Namen.
+            const std::string base = compatibleFileName (fileNameOf (full));
+            std::string target = base;
             for (int n = 2; usedNames.count (lowerCase (target)) > 0; ++n)
-                target = withSuffix (fileNameOf (full), n);
+                target = withSuffix (base, n);
             usedNames.insert (lowerCase (target));
             result.copies.push_back ({ full, target });
             sample.name = target;
         }
-        else if (! exsFolder.empty() && full.compare (0, exsFolder.size(), exsFolder) == 0)
-        {
-            sample.name = full.substr (exsFolder.size());    // liegt im Instrument-Ordner: relativ
-        }
         else
         {
-            sample.name = full;                              // sonst absolut
+            if (! exsFolder.empty() && full.compare (0, exsFolder.size(), exsFolder) == 0)
+                sample.name = full.substr (exsFolder.size());    // liegt im Instrument-Ordner: relativ
+            else
+                sample.name = full;                              // sonst absolut
+            // Ohne Kopie zeigt das SFZ auf die Originale – die werden nie umbenannt, nur gezählt (Hinweis beim Aufrufer)
+            if (hasIncompatibleNameChars (sample.name))
+                ++result.incompatibleNames;
         }
     }
 

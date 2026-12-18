@@ -660,6 +660,28 @@ void prepareTarget (SampleData& out, const SampleLayout& layout)
     out.numFrames = layout.frames;
 }
 
+// Float-Samples: NaN und ±Unendlich durch 0 ersetzen. Eine defekte Float-Datei kann solche Werte enthalten; schon ein
+// einziges NaN setzt sich in Filtern mit Zustand fest (z. B. Hüllkurvenfolger und Filter des Chorus) und macht danach
+// auch saubere Instrumente stumm bzw. ungültig, bis der Effekt ausgeschaltet wird. Ersetzt wird hier beim Laden, damit
+// der Audio-Thread nichts zusätzlich prüfen muss. Gültige Werte (auch −0 und sehr kleine Werte) bleiben unverändert.
+//
+// Geprüft werden die Bits statt std::isfinite: NaN und Unendlich haben alle acht Exponent-Bits gesetzt. Der Vergleich
+// mit Ganzzahlen bleibt auch dann erhalten, wenn mit Fast-Math übersetzt wird – std::isfinite darf der Compiler dort
+// streichen (im Test mit GCC und Clang so beobachtet).
+// Auf 0 statt auf den vorherigen Wert: Defekte Dateien haben meist ganze kaputte Abschnitte. Halten würde dort eine
+// Gleichspannung erzeugen (Plopp am Anfang und Ende), 0 ergibt Stille.
+inline float finiteOrZero (float value) noexcept
+{
+    constexpr uint32_t exponentMask = 0x7F800000u;
+    static_assert (sizeof (float) == sizeof (uint32_t), "float muss 32 Bit groß sein");
+
+    uint32_t bits;
+    std::memcpy (&bits, &value, sizeof (float));
+    if ((bits & exponentMask) == exponentMask)
+        return 0.0f;
+    return value;
+}
+
 // Wandelt einen Block Rohdaten (nur ganze Frames) um und schreibt ab Sample 'firstSample' ins Ziel.
 // Die Umwandlung ist dieselbe wie bis 1.0.3 in convertPcm – nur mit Zielposition statt eigenem resize.
 void convertBlock (const uint8_t* src, size_t bytes, const SampleLayout& layout, SampleData& out, size_t firstSample)
@@ -684,14 +706,17 @@ void convertBlock (const uint8_t* src, size_t bytes, const SampleLayout& layout,
                 uint32_t u = 0;
                 for (int i = 0; i < 4; ++i) u = (u << 8) | byteAt (s, i);
                 float f; std::memcpy (&f, &u, 4);
-                out.floatData[firstSample + s] = f;
+                out.floatData[firstSample + s] = finiteOrZero (f);
             }
             else
             {
                 uint64_t u = 0;
                 for (int i = 0; i < 8; ++i) u = (u << 8) | byteAt (s, i);
                 double f; std::memcpy (&f, &u, 8);
-                out.floatData[firstSample + s] = (float) f;
+                // Erst umwandeln, dann prüfen: Ein für float zu großer double-Wert wird beim Umwandeln zu Unendlich
+                // (laut C++-Standard undefiniert, auf allen Zielplattformen mit IEEE-Gleitkomma Unendlich) und dann
+                // ebenfalls durch 0 ersetzt.
+                out.floatData[firstSample + s] = finiteOrZero ((float) f);
             }
         }
         return;
