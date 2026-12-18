@@ -8,6 +8,7 @@
 // Erzeugt <zielordner>/<name>.sfz und <zielordner>/<name> Samples/, lädt danach Original und Export und
 // vergleicht Regionen und Samples.
 #include "../Source/engine/SfzExport.h"
+#include "../Source/engine/FileUtil.h"
 #include "../Source/engine/Instrument.h"
 #include <cstdio>
 #include <filesystem>
@@ -25,7 +26,8 @@ int main (int argc, char** argv)
     auto plan = maermel::planSfzExport (ss.str(), source.parent_path().generic_string() + "/");
     if (! plan.ok) { std::printf ("Fehler: %s\n", plan.error.c_str()); return 1; }
 
-    const std::string name = argv[3], folder = name + " Samples";
+    // Ordnername wie im Plugin: ohne '=', '<', '>' (compatibleFileName), der Name der SFZ-Datei bleibt wie angegeben
+    const std::string name = argv[3], folder = maermel::compatibleFileName (name + " Samples");
     const fs::path target = fs::path (argv[2]) / (name + ".sfz");
     fs::create_directories (fs::path (argv[2]) / folder);
     std::vector<std::string> finalNames;
