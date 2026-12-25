@@ -390,6 +390,7 @@ private:
 
     // Der weiteste Blick zurück ist 10 + (kPairs − 1) = 19 Samples (bzw. kDelay). Der Puffer muss größer sein,
     // sonst würden sich alte und neue Werte überschneiden (seit 1.0.3 vom Compiler geprüft).
+    static_assert (kPairs % 2 == 0, "sumOfPairs zaehlt in Zweierschritten");
     static_assert (10 + kPairs - 1 < kSize, "Ringpuffer zu klein fuer die Halbbandfilter");
     static_assert (kDelay < kSize, "Ringpuffer zu klein fuer die Verzoegerung");
     static_assert ((kSize & kMask) == 0, "kSize muss eine Zweierpotenz sein (wegen & kMask)");
@@ -412,19 +413,31 @@ private:
         odd[pos]  = Drive::process (interpolate (pos), g, makeupGain);
 
         // Runtertasten (Halbband auf den verzerrten Werten, nur jeden zweiten Ausgang berechnen)
-        float z = 0.5f * even[(pos + kSize - 9) & kMask];
-        for (int k = 0; k < kPairs; ++k)
-            z += kCoeffs[k] * (odd[(pos + kSize - 10 - k) & kMask] + odd[(pos + kSize - 9 + k) & kMask]);
-        return z;
+        return 0.5f * even[(pos + kSize - 9) & kMask] + sumOfPairs (odd, pos);
     }
 
     // Zwischenwert in der Mitte zwischen x[p−10] und x[p−9] (Halbbandinterpolation, Verstärkung 2 durch Nullen)
     float interpolate (int p) const noexcept
     {
-        float sum = 0.0f;
-        for (int k = 0; k < kPairs; ++k)
-            sum += kCoeffs[k] * (x[(p + kSize - 10 - k) & kMask] + x[(p + kSize - 9 + k) & kMask]);
-        return 2.0f * sum;
+        return 2.0f * sumOfPairs (x, p);
+    }
+
+    // Die Summe des Halbbandfilters, gebraucht beim Hoch- und beim Runtertasten: Je Koeffizient werden die beiden
+    // Werte addiert, die gleich weit von der Mitte entfernt liegen (das Filter ist symmetrisch).
+    //
+    // Gerade und ungerade Glieder werden getrennt summiert und erst am Ende zusammengezählt. Grund: Bei einer einzigen
+    // Summe muss die CPU auf jede Addition warten, bevor sie die nächste beginnen kann. Zwei unabhängige Summen kann
+    // sie gleichzeitig rechnen. Es sind dieselben Glieder wie bei einer Summe; durch die andere Reihenfolge rundet
+    // float nur anders (Unterschied zum Signal rund -140 dB, unhörbar).
+    static float sumOfPairs (const float* ring, int p) noexcept
+    {
+        float sumEven = 0.0f, sumOdd = 0.0f;
+        for (int k = 0; k < kPairs; k += 2)
+        {
+            sumEven += kCoeffs[k]     * (ring[(p + kSize - 10 - k) & kMask] + ring[(p + kSize - 9 + k) & kMask]);
+            sumOdd  += kCoeffs[k + 1] * (ring[(p + kSize - 11 - k) & kMask] + ring[(p + kSize - 8 + k) & kMask]);
+        }
+        return sumEven + sumOdd;
     }
 
     // Beim Einschalten: die letzten 20 Werte so füllen, als wäre das Signal unverzerrt hochgetastet worden.
