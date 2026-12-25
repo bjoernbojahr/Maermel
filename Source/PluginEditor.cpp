@@ -447,6 +447,10 @@ void MaermelAudioProcessorEditor::attachSlider (juce::Slider& s, const juce::Str
     // beim Überfahren sichtbar auf.
     s.setRepaintsOnMouseActivity (false);
 
+    // Skala, Schlitz und Knopfkörper stecken im Hintergrundbild (paintFixedParts); der Regler zeichnet selbst nur noch
+    // den Zeiger bzw. die Kappe.
+    s.getProperties().set ("baseInBackground", true);
+
     addAndMakeVisible (s);
     sliderAttachments.push_back (std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (audioProcessor.parameters, id, s));
 
@@ -1334,24 +1338,43 @@ void MaermelAudioProcessorEditor::showContextMenu()
 // ===========================================================================
 // Zeichnen
 
+// Läuft bei jeder Reglerbewegung für den betroffenen Ausschnitt. Deshalb hier nur das fertige Hintergrundbild und die
+// LEDs, die ihren Zustand wechseln. Alles, was sich nie ändert, gehört nach paintFixedParts.
 void MaermelAudioProcessorEditor::paint (juce::Graphics& g)
 {
-    // Gebürsteter Hintergrund in der echten Auflösung des Bildschirms (einmal erzeugt, dann zwischengespeichert)
     const float scale = juce::jmax (1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
-    if (background.isNull() || ! juce::approximatelyEqual (scale, backgroundScale) || blueBackground != backgroundIsBlue)
-    {
-        background = makeBrushedBackground (juce::roundToInt ((float) getWidth() * scale),
-                                            juce::roundToInt ((float) getHeight() * scale), blueBackground);
-        backgroundScale = scale;
-        backgroundIsBlue = blueBackground;
-    }
-    g.drawImage (background, getLocalBounds().toFloat());
+    updateBackground (scale);
 
-    // ---------------- Kopfzeile ----------------
-    drawGlass (g, { 122.0f + kGx, 13.0f, 235.0f, 30.0f }, 4.0f, 2.0f);   // Stimmenwahl: dunkler Rand oben 2 Punkte (Skizze)
+    // Mit genau dem Kehrwert der Auflösung zeichnen: So trifft jeder Bildpunkt des Bildes einen Bildpunkt des Fensters
+    // und wird nur kopiert. Auf die Fenstergröße gestreckt (drawImage) würde bei 125 % und 150 % minimal skaliert –
+    // die Fensterhöhe ist dort keine ganze Zahl von Bildpunkten – und die Beschriftungen würden weicher.
+    g.drawImageTransformed (background, juce::AffineTransform::scale (1.0f / scale));
+
     drawLed (g, { 743.5f + kBx, 9.0f }, fixButton.getToggleState());
     drawLed (g, { kAtWheelButton.getCentreX(), 9.0f }, atWheelButton.getToggleState());   // AT→WHEEL je Instrument
     drawLed (g, { 878.0f, 9.0f }, audioProcessor.isLiveEditActive());   // über EDIT: Live-Edit-Überwachung läuft
+}
+
+void MaermelAudioProcessorEditor::updateBackground (float scale)
+{
+    if (! background.isNull() && juce::approximatelyEqual (scale, backgroundScale) && blueBackground == backgroundIsBlue)
+        return;                                       // noch gültig
+
+    // Aufgerundet, damit das Bild auch bei 125 % und 150 % bis zum Fensterrand reicht
+    background = makeBrushedBackground ((int) std::ceil ((float) getWidth() * scale),
+                                        (int) std::ceil ((float) getHeight() * scale), blueBackground);
+    backgroundScale = scale;
+    backgroundIsBlue = blueBackground;
+
+    juce::Graphics g (background);
+    g.addTransform (juce::AffineTransform::scale (scale));   // ab hier in denselben Koordinaten wie paint
+    paintFixedParts (g);
+}
+
+void MaermelAudioProcessorEditor::paintFixedParts (juce::Graphics& g)
+{
+    // ---------------- Kopfzeile ----------------
+    drawGlass (g, { 122.0f + kGx, 13.0f, 235.0f, 30.0f }, 4.0f, 2.0f);   // Stimmenwahl: dunkler Rand oben 2 Punkte (Skizze)
     drawLabel (g, juce::String::fromUTF8 ("Märmel"), 1018.0f, 15.0f, 21.0f, juce::Justification::right, colours::red, true);
 
     // ---------------- Sample Start and Tune ----------------
@@ -1420,6 +1443,19 @@ void MaermelAudioProcessorEditor::paint (juce::Graphics& g)
         for (const auto& row : xs)
             for (int i = 0; i < 6; ++i)
                 drawLabel (g, names[i], row[i], kLineLabel2, 11.0f);
+    }
+
+    // ---------------- Feste Teile der Regler ----------------
+    // Zuletzt, also über Rahmen und Beschriftungen – so lagen die Regler auch vorher. Jeder Regler zeichnet in seinen
+    // eigenen Koordinaten, deshalb den Ursprung jeweils auf seine Position verschieben.
+    for (auto* child : getChildren())
+    {
+        auto* slider = dynamic_cast<juce::Slider*> (child);
+        if (slider == nullptr)
+            continue;
+        juce::Graphics::ScopedSaveState state (g);
+        g.setOrigin (slider->getPosition());
+        look.drawSliderBase (g, *slider);
     }
 }
 
