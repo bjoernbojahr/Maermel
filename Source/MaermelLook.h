@@ -107,6 +107,13 @@ struct DotText
 // Eigenschaften an den Reglern (getProperties()):
 //   "bipolar"  → Mittelmarkierung hell
 //   "compact"  → waagerechter Fader nur mit Skalenstrichen oben, kleinere Kappe (LFO-Routing)
+//   "baseInBackground" → der feste Teil des Reglers steckt schon im Hintergrundbild (siehe drawSliderBase)
+//
+// Zweiteilung der Regler: Jeder Regler besteht aus einem festen Teil (Skala, Schlitz, Knopfkörper) und einem beweglichen
+// (roter Zeiger bzw. silberne Kappe). Der feste Teil ändert sich nie; das Fenster zeichnet ihn deshalb einmal in sein
+// Hintergrundbild. Bewegt sich ein Regler, malt JUCE zuerst den passenden Ausschnitt des Hintergrunds – damit ist der
+// alte Zeiger weg – und danach nur noch den beweglichen Teil. Das spart vor allem bei den Drehknöpfen viel Zeichenarbeit.
+// Regler ohne "baseInBackground" (z. B. im Einstellungsdialog) werden wie früher vollständig gezeichnet.
 class LookAndFeel : public juce::LookAndFeel_V4
 {
 public:
@@ -117,6 +124,9 @@ public:
     void drawLinearSlider (juce::Graphics&, int x, int y, int width, int height, float sliderPos,
                            float minSliderPos, float maxSliderPos, juce::Slider::SliderStyle, juce::Slider&) override;
     int getSliderThumbRadius (juce::Slider&) override;
+
+    // Nur den festen Teil eines Reglers zeichnen, in dessen eigenen Koordinaten (für das Hintergrundbild)
+    void drawSliderBase (juce::Graphics&, juce::Slider&);
 
     void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour& backgroundColour,
                                bool highlighted, bool down) override;
@@ -129,6 +139,10 @@ public:
 
     // Eine Taste zeichnen (auch für eigene Komponenten)
     static void drawKey (juce::Graphics& g, juce::Rectangle<float> key, bool active, bool highlighted);
+
+private:
+    void drawRotaryBase (juce::Graphics&, int x, int y, int width, int height, float startAngle, float endAngle);
+    void drawLinearBase (juce::Graphics&, int x, int y, int width, int height, juce::Slider&);
 };
 
 } // namespace maermel::ui
