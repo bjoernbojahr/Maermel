@@ -4,9 +4,8 @@
 // Additional terms under section 7 of the license (attribution, name): see NOTICE.md
 //
 // PluginEditor.h – Märmel
-// Finales Design nach der abgestimmten Stilprobe (Konzeptpapier, Abschnitt „GUI-Entwurf“ – internes Dokument).
-// Fenster 1032 × 505 Punkte. Alle Positionen entsprechen tools/stilprobe_zeichnen.py (internes Hilfsskript –
-// nicht im öffentlichen Repository).
+// Finales Design
+// Fenster 1032 × 505 Punkte
 
 #pragma once
 
@@ -78,7 +77,7 @@ private:
 
     // Name und Wert eines Bedienelements nur zeigen, wenn der Anwender es gerade selbst bedient (Klick, Ziehen,
     // Mausrad) – nicht, wenn sich der Wert durch Instrumentwechsel, Preset, MIDI oder Automation ändert, während
-    // die Maus zufällig darüber steht (gefunden 16.10.2026: „AMP ENV A 1.19 ms“ statt Instrumentname)
+    // die Maus zufällig darüber steht (z. B. „AMP ENV A 1.19 ms“ statt Instrumentname)
     void showStatusIfUser (juce::Component& c, std::function<juce::String()> text);
 
     struct InputWatcher : juce::MouseListener
@@ -179,7 +178,11 @@ private:
     int shownExportState = 0, shownExportDone = -1;   // zuletzt angezeigter Export-Stand
     juce::Array<juce::File> menuFiles;               // Menüeintrag → Datei
 
-    juce::Image background;                          // gebürsteter Hintergrund, je Bildschirm-Auflösung
+    // Hintergrundbild in der Auflösung des Bildschirms: gebürstete Fläche und alles, was sich nie ändert (Rahmen,
+    // Beschriftungen, feste Teile der Regler). paint kopiert daraus nur den Ausschnitt, der neu gezeichnet werden muss.
+    juce::Image background;
+    void updateBackground (float scale);             // bei Bedarf neu erzeugen (Auflösung, Farbvariante)
+    void paintFixedParts (juce::Graphics&);          // alles Unveränderliche außer der gebürsteten Fläche
     float backgroundScale = 0.0f;
     bool blueBackground = false, backgroundIsBlue = false;   // gewählte bzw. zuletzt erzeugte Variante
 
