@@ -179,6 +179,11 @@ void drawGlow (juce::Graphics& g, juce::Rectangle<float> area, juce::Colour colo
 
 void drawLed (juce::Graphics& g, juce::Point<float> c, bool on, float r)
 {
+    // Nichts zu tun, wenn die LED samt Leuchten außerhalb des neu zu zeichnenden Bereichs liegt: Der Editor zeichnet
+    // seine LEDs bei jeder Reglerbewegung mit. Das Leuchten reicht bis zum 2,44-fachen Radius, daher 3 mit Reserve.
+    if (! g.clipRegionIntersects (juce::Rectangle<float> (r * 6.0f, r * 6.0f).withCentre (c).getSmallestIntegerContainer()))
+        return;
+
     if (on)
         drawGlow (g, juce::Rectangle<float> (r * 2, r * 2).withCentre (c), colours::ledRed, 0.9f);
     g.setColour (juce::Colour (12, 13, 15));
@@ -408,11 +413,44 @@ LookAndFeel::LookAndFeel()
     setColour (juce::TextEditor::focusedOutlineColourId, colours::cyan);
 }
 
-void LookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height, float pos,
-                                    float startAngle, float endAngle, juce::Slider&)
+namespace
+{
+// Fester Teil des Reglers schon im Hintergrundbild? (Eigenschaft "baseInBackground", siehe MaermelLook.h)
+bool isBaseInBackground (juce::Slider& s)
+{
+    return (bool) s.getProperties().getWithDefault ("baseInBackground", false);
+}
+
+// Maße eines Drehknopfs: Radius des Körpers (außen bleibt Platz für die Skalenpunkte) und der inneren Fläche
+float knobRadius (int width, int height) { return (float) juce::jmin (width, height) * 0.5f - 7.0f; }
+float knobInnerRadius (float radius)     { return radius * 0.80f; }
+} // namespace
+
+void LookAndFeel::drawSliderBase (juce::Graphics& g, juce::Slider& s)
+{
+    if (s.isRotary())
+    {
+        const auto r = s.getLocalBounds();   // ohne Textfeld nutzt der Knopf die ganze Komponente
+        const auto angles = s.getRotaryParameters();
+        drawRotaryBase (g, r.getX(), r.getY(), r.getWidth(), r.getHeight(), angles.startAngleRadians, angles.endAngleRadians);
+        return;
+    }
+
+    // Fader: Anfang und Ende des Regelwegs vom Slider selbst erfragen, nicht nachrechnen. JUCE lässt an den Enden
+    // etwas Rand für die Kappe; nur mit genau diesen Werten sitzt die Skala dort, wo sich die Kappe bewegt.
+    const int atMinimum = juce::roundToInt (s.getPositionOfValue (s.getMinimum()));
+    const int atMaximum = juce::roundToInt (s.getPositionOfValue (s.getMaximum()));
+    if (s.isVertical())
+        drawLinearBase (g, 0, atMaximum, s.getWidth(), atMinimum - atMaximum, s);     // Maximum ist oben
+    else
+        drawLinearBase (g, atMinimum, 0, atMaximum - atMinimum, s.getHeight(), s);    // Maximum ist rechts
+}
+
+// Drehknopf, fester Teil: alles außer dem Zeiger
+void LookAndFeel::drawRotaryBase (juce::Graphics& g, int x, int y, int width, int height, float startAngle, float endAngle)
 {
     const auto c = juce::Rectangle<float> ((float) x, (float) y, (float) width, (float) height).getCentre();
-    const float R = juce::jmin (width, height) * 0.5f - 7.0f;
+    const float R = knobRadius (width, height);
 
     // Skalenpunkte
     g.setColour (juce::Colour (205, 212, 218));
@@ -436,13 +474,23 @@ void LookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, 
         g.drawLine (c.x + std::cos (a) * (R - 2.2f), c.y + std::sin (a) * (R - 2.2f),
                     c.x + std::cos (a) * R, c.y + std::sin (a) * R, 1.0f);
     }
-    const float ri = R * 0.80f;
+    const float ri = knobInnerRadius (R);
     g.setColour (juce::Colour (30, 32, 36));
     g.fillEllipse (juce::Rectangle<float> (ri * 2.0f, ri * 2.0f).withCentre (c));
     g.setColour (juce::Colour (40, 43, 48));
     g.fillEllipse (c.x - ri * 0.85f, c.y - ri * 0.9f, ri * 1.7f, ri);
+}
 
-    // roter Zeiger
+// Drehknopf: roter Zeiger, davor der feste Teil, falls er nicht schon im Hintergrundbild steckt
+void LookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height, float pos,
+                                    float startAngle, float endAngle, juce::Slider& s)
+{
+    if (! isBaseInBackground (s))
+        drawRotaryBase (g, x, y, width, height, startAngle, endAngle);
+
+    const auto c = juce::Rectangle<float> ((float) x, (float) y, (float) width, (float) height).getCentre();
+    const float R = knobRadius (width, height);
+    const float ri = knobInnerRadius (R);
     const float a = startAngle + (endAngle - startAngle) * pos;
     g.setColour (colours::red);
     g.drawLine (c.x + std::sin (a) * ri * 0.95f, c.y - std::cos (a) * ri * 0.95f,
@@ -473,8 +521,8 @@ void silverGradient (juce::Graphics& g, juce::Rectangle<float> r, bool vertical)
 }
 } // namespace
 
-void LookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int width, int height, float sliderPos,
-                                    float, float, juce::Slider::SliderStyle, juce::Slider& s)
+// Fader, fester Teil: Skalenstriche und Schlitz
+void LookAndFeel::drawLinearBase (juce::Graphics& g, int x, int y, int width, int height, juce::Slider& s)
 {
     const bool bipolar = (bool) s.getProperties().getWithDefault ("bipolar", false);
     const bool compact = (bool) s.getProperties().getWithDefault ("compact", false);
@@ -501,16 +549,6 @@ void LookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int width, 
         // Schlitz
         g.setColour (juce::Colour (6, 7, 8));
         g.fillRoundedRectangle (cx - 2.5f, (float) y - thumb, 5.0f, (float) height + thumb * 2.0f, 2.0f);
-        // silberne Kappe
-        const juce::Rectangle<float> cap (cx - 12.0f, sliderPos - 8.0f, 24.0f, 16.0f);
-        g.setColour (juce::Colours::black.withAlpha (0.6f));
-        g.fillRoundedRectangle (cap.translated (0.0f, 2.0f).expanded (1.0f), 2.5f);
-        silverGradient (g, cap, true);
-        g.fillRoundedRectangle (cap, 2.0f);
-        g.setColour (juce::Colour (30, 32, 36));
-        g.drawLine (cx - 10.0f, sliderPos, cx + 10.0f, sliderPos, 1.0f);
-        g.setColour (juce::Colour (40, 42, 46));
-        g.drawRoundedRectangle (cap, 2.0f, 1.0f);
         return;
     }
 
@@ -529,6 +567,33 @@ void LookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int width, 
     }
     g.setColour (juce::Colour (6, 7, 8));
     g.fillRoundedRectangle ((float) x - thumb, cy - 2.5f, (float) width + thumb * 2.0f, 5.0f, 2.0f);
+}
+
+// Fader: silberne Kappe, davor der feste Teil, falls er nicht schon im Hintergrundbild steckt
+void LookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int width, int height, float sliderPos,
+                                    float, float, juce::Slider::SliderStyle, juce::Slider& s)
+{
+    if (! isBaseInBackground (s))
+        drawLinearBase (g, x, y, width, height, s);
+
+    if (s.isVertical())
+    {
+        const float cx = (float) x + (float) width * 0.5f;
+        const juce::Rectangle<float> cap (cx - 12.0f, sliderPos - 8.0f, 24.0f, 16.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.6f));
+        g.fillRoundedRectangle (cap.translated (0.0f, 2.0f).expanded (1.0f), 2.5f);
+        silverGradient (g, cap, true);
+        g.fillRoundedRectangle (cap, 2.0f);
+        g.setColour (juce::Colour (30, 32, 36));
+        g.drawLine (cx - 10.0f, sliderPos, cx + 10.0f, sliderPos, 1.0f);
+        g.setColour (juce::Colour (40, 42, 46));
+        g.drawRoundedRectangle (cap, 2.0f, 1.0f);
+        return;
+    }
+
+    // waagerecht (Delay, LFO-Routing)
+    const bool compact = (bool) s.getProperties().getWithDefault ("compact", false);
+    const float cy = (float) y + (float) height * 0.5f;
     const float hh = compact ? 8.0f : 11.0f;
     const juce::Rectangle<float> cap (sliderPos - 7.0f, cy - hh, 14.0f, hh * 2.0f);
     g.setColour (juce::Colours::black.withAlpha (0.6f));
