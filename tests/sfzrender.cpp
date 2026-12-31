@@ -16,7 +16,7 @@
 //   set sustain <0...1>
 //   set bendrange <Halbtöne>
 //   set velrange <dB>                        Dynamikbereich der Velocity (Standard 84)
-//   set ampkeyscale <-1...1>   (Amp Pan entfiel am 07.10.2026)
+//   set ampkeyscale <-1...1>
 //   set wheel_amp <0...1>     Wheel LFO der Amp-Sektion (LFO-Volume und -Pan)
 //   set mode legato|mono|<Stimmenzahl>
 //   set glide <Sekunden>

@@ -87,8 +87,8 @@ SettingsComponent::SettingsComponent (MaermelAudioProcessor& p)
     };
     addAndMakeVisible (stepWithinFolder);
 
-    // EXS-Instrumente anzeigen und importieren (nur Sample-Zuordnung, keine Instrument-Parameter); Standard: aus
-    showExs.setButtonText ("EXS import: show EXS instruments and try to import the sample mapping (no instrument parameters)");
+    // EXS-Instrumente anzeigen und importieren; Standard: aus
+    showExs.setButtonText ("EXS import: show EXS instruments and try to import the mapping and some sound settings");
     showExs.setToggleState (settings.getBoolValue (LibraryIndex::kShowExsKey, false), juce::dontSendNotification);
     showExs.onClick = [this]
     {
@@ -127,7 +127,7 @@ SettingsComponent::SettingsComponent (MaermelAudioProcessor& p)
     addAndMakeVisible (sameDragDistance);
 
     mouseHint.setText ("Off: faders follow the mouse pointer, knobs respond like in most other plug-ins. "
-                       "On: every control needs the same long drag, as up to version 1.0.5.",
+                       "On: every control needs the same long drag.",
                        juce::dontSendNotification);
     mouseHint.setColour (juce::Label::textColourId, juce::Colours::lightgrey);
     mouseHint.setFont (juce::Font (juce::FontOptions (12.0f)));
@@ -431,7 +431,7 @@ SettingsComponent::SettingsComponent (MaermelAudioProcessor& p)
         addAndMakeVisible (row.jumpButton);
         addAndMakeVisible (row.pickupButton);
 
-        // Ziele nach Abschnitten (Reihenfolge wie im Konzeptpapier); Menü-IDs = Index + 1
+        // Ziele nach Abschnitten (Reihenfolge wie in kTargets); Menü-IDs = Index + 1
         juce::String section;
         for (int t = 0; t < pc::kNumTargets; ++t)
         {

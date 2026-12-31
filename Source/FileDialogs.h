@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Additional terms under section 7 of the license (attribution, name): see NOTICE.md
 //
-// FileDialogs.h – welcher Datei-Dialog für Laden, Exportieren und die Einstellungen benutzt wird (seit 20.11.2026).
+// FileDialogs.h – welcher Datei-Dialog für Laden, Exportieren und die Einstellungen benutzt wird.
 //
 // macOS und Windows: der Dialog des Betriebssystems (wie bisher) – vertraut und mit allen Favoriten des Nutzers.
 //

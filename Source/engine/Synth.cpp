@@ -497,6 +497,14 @@ float Synth::velocityCrossfade (const Region& s, int velocity) noexcept
          * crossfadeCurve (crossfadeOut (velocity, s.xfoutLoVel, s.xfoutHiVel), s.xfVelPower);
 }
 
+float Synth::keyCrossfade (const Region& s, int note) noexcept
+{
+    if (! s.hasKeyCrossfade)
+        return 1.0f;                                     // die allermeisten Regionen
+    return crossfadeCurve (crossfadeIn (note, s.xfinLoKey, s.xfinHiKey), s.xfKeyPower)
+         * crossfadeCurve (crossfadeOut (note, s.xfoutLoKey, s.xfoutHiKey), s.xfKeyPower);
+}
+
 float Synth::controllerCrossfade (const Region& s) const noexcept
 {
     float gain = 1.0f;
@@ -516,6 +524,8 @@ bool Synth::regionTriggers (const PlayableRegion& r, int note, int velocity, boo
         return false;
     if (velocityCrossfade (s, velocity) <= 0.0f)
         return false;                                // Velocity-Überblendung: bei dieser Stärke stumm
+    if (keyCrossfade (s, note) <= 0.0f)
+        return false;                                // Überblendung nach Tasten: auf dieser Taste stumm
     if (! ccConditionsMet (s))
         return false;                                // z. B. Pedal-Schicht ohne gedrücktes Pedal
     if (s.swLast >= 0 && s.swLast != keyswitch)
@@ -574,7 +584,7 @@ void Synth::startVoice (Voice& v, const PlayableRegion& r, int note, int velocit
     v.velocityGain = std::pow (10.0f, -velocityRangeDecibels * (1.0f - velocityResponse (velocity)) / 20.0f);
     // Amp Key wirkt laufend (pro Block, siehe renderVoice); hier nur die wirksame Note merken
     v.keyNote = effectiveNote (note);
-    v.xfadeVel = velocityCrossfade (s, velocity);
+    v.xfadeVel = velocityCrossfade (s, velocity) * keyCrossfade (s, selectionNote (note));
     v.xfadeCc = -1.0f;                                   // erster Block: ohne Gleiten auf den aktuellen Stand
     const float gain = std::pow (10.0f, s.volume / 20.0f);
     const float pan = std::min (1.0f, std::max (-1.0f, s.pan / 100.0f));
@@ -746,7 +756,7 @@ void Synth::startReleaseSamples (int note)
     {
         return s.trigger == Trigger::Release && selection >= s.loKey && selection <= s.hiKey
             && velocity >= s.loVel && velocity <= s.hiVel && velocityCrossfade (s, velocity) > 0.0f
-            && (s.swLast < 0 || s.swLast == keyswitch) && ccConditionsMet (s);
+            && keyCrossfade (s, selection) > 0.0f && (s.swLast < 0 || s.swLast == keyswitch) && ccConditionsMet (s);
     };
 
     // Release-Samples einer Note zählen zusammen als eine Note (bevorzugt verdrängt, sie sind ja losgelassen)

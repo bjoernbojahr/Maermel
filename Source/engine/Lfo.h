@@ -52,8 +52,8 @@ public:
         smoothingPrimed = false;   // neuer Durchgang: am Startwert beginnen, nicht vom alten Wert gleiten
     }
 
-    // Nur die Delay-Einblendung neu starten, die Phase läuft frei weiter (Mono-LFO außerhalb von Env Mode,
-    // seit 15.10.2026). Keine Glättung zurücksetzen: der Wert gleitet in ≈ 2 ms auf die neue Einblendung.
+    // Nur die Delay-Einblendung neu starten, die Phase läuft frei weiter (Mono-LFO außerhalb von Env Mode).
+    // Keine Glättung zurücksetzen: der Wert gleitet in ≈ 2 ms auf die neue Einblendung.
     void restartDelay() noexcept
     {
         delayElapsed = 0.0f;
@@ -66,7 +66,7 @@ public:
     float advance (const LfoParams& p, float seconds) noexcept
     {
         // DC: fester Höchst- bzw. (Invert) Tiefstwert, die Phase ruht. Delay und Env Mode sind wirkungslos.
-        // Der Wert läuft seit dem 25.11.2026 durch dieselbe Glättung wie im LFO-Betrieb – vorher kehrte die
+        // Der Wert läuft durch dieselbe Glättung wie im LFO-Betrieb – vorher kehrte die
         // Funktion ohne Glättung zurück, und beim Umschalten zwischen LFO und DC sprang der Ausgabewert hart
         // (hörbar am Filter und an der Lautstärke). volumeReduction gleitet dabei auf 0 (volle Lautstärke).
         const bool dc = p.dc;
@@ -79,7 +79,7 @@ public:
             // Env Mode wurde ausgeschaltet, nachdem sein Durchgang schon beendet war: wieder frei schwingen.
             // Ohne diese Zeile blieb der LFO für immer am Ende des Durchgangs stehen (Phase 1, Rechteck = −1) –
             // beim Mono-LFO auf Cutoff saß der Filter dann dauerhaft zu, auch nach einem Instrumentwechsel, weil der
-            // Mono-LFO außerhalb von Env Mode nie neu gestartet wird (Fehler gefunden von Björn, 30.10.2026).
+            // Mono-LFO außerhalb von Env Mode nie neu gestartet wird.
             if (finished && ! p.envMode)
             {
                 finished = false;
@@ -190,7 +190,7 @@ private:
     bool smoothingPrimed = false;
     // Glättungsfaktor je Blocklänge. Die Blöcke sind fast immer 16 Samples lang, werden aber an jedem MIDI-Ereignis
     // geteilt – die Länge wechselt dann ständig zwischen 16 und einem Rest. Zwei gemerkte Werte (der zuletzt benutzte
-    // vorn) ersparen dabei das std::exp je Stimme und Block (seit 23.11.2026; vorher nur ein gemerkter Wert).
+    // vorn) ersparen dabei das std::exp je Stimme und Block (früher nur ein gemerkter Wert).
     float smoothingSeconds = -1.0f, smoothingK = 0.0f;            // zuletzt benutzt (-1 = noch nicht berechnet)
     float smoothingSeconds2 = -1.0f, smoothingK2 = 0.0f;          // davor benutzt
 

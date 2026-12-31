@@ -11,6 +11,7 @@
 
 #include "SampleFile.h"
 #include "SfzTypes.h"
+#include "StartValues.h"
 
 #include <atomic>
 #include <cstdint>
@@ -48,6 +49,7 @@ struct Instrument
     std::vector<PlayableRegion> regions;
     std::vector<std::string> warnings;
     std::vector<std::string> ignoredOpcodes;
+    StartValues startValues;                     // Startwerte für die Regler, gelten nur ohne Preset
     int sampleCount = 0;
     int missingSamples = 0;
     // Davon Samples im FLAC- bzw. OGG-Format (erkannt nur an der Endung .flac bzw. .ogg). Märmel kann diese Formate
@@ -72,7 +74,7 @@ struct Instrument
     std::string summary() const;
 };
 
-// Speicherschutz (zweistufig, seit 08.10.2026), geprüft nach dem Lesen der SFZ-Datei und vor dem Laden der Samples:
+// Speicherschutz (zweistufig), geprüft nach dem Lesen der SFZ-Datei und vor dem Laden der Samples:
 //  1. schnell: Dateigrößen aller verwendeten Samples × 2 – eine sichere Obergrenze (8 Bit belegt im Speicher doppelt
 //     so viel, 24 Bit 4/3, alles andere höchstens gleich viel). Passt das samt aktuellem Instrument, wird sofort geladen.
 //  2. nur wenn es knapp wird: genauer Bedarf aus den Kopfdaten jeder Datei (sampleMemoryFromHeader). Danach: laden;

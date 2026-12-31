@@ -7,7 +7,7 @@
               pluginName="Maermel" pluginDesc="SFZ Player" pluginVST3Category="Sampler"
               pluginCode="Bjsp" pluginManufacturerCode="BJBO" pluginManufacturer="Bjoern Bojahr"
               aaxIdentifier="de.bjoernbojahr.Maermel" bundleIdentifier="de.bjoernbojahr.Maermel"
-              cppLanguageStandard="17" version="1.0.9" pluginFormats="buildVST3,buildAU,buildStandalone,buildLV2"
+              cppLanguageStandard="17" version="1.0.10" pluginFormats="buildVST3,buildAU,buildStandalone,buildLV2"
               lv2Uri="https://www.bjoernbojahr.de/plugins/maermel">
   <MAINGROUP id="yYA7hr" name="Maermel">
     <GROUP id="{EBA303C1-BADA-88B4-4218-9EBC00B43BBB}" name="Resources">
@@ -58,6 +58,8 @@
         <FILE id="Lcb1rq" name="SfzParser.cpp" compile="1" resource="0" file="Source/engine/SfzParser.cpp"/>
         <FILE id="cQMJzY" name="SfzParser.h" compile="0" resource="0" file="Source/engine/SfzParser.h"/>
         <FILE id="hHSEHo" name="SfzTypes.h" compile="0" resource="0" file="Source/engine/SfzTypes.h"/>
+        <FILE id="sV7tQa" name="StartValues.cpp" compile="1" resource="0" file="Source/engine/StartValues.cpp"/>
+        <FILE id="sV7tQh" name="StartValues.h" compile="0" resource="0" file="Source/engine/StartValues.h"/>
         <FILE id="dU1erd" name="Synth.cpp" compile="1" resource="0" file="Source/engine/Synth.cpp"/>
         <FILE id="jJInH9" name="Synth.h" compile="0" resource="0" file="Source/engine/Synth.h"/>
         <FILE id="ET9lKo" name="Vec4.h" compile="0" resource="0" file="Source/engine/Vec4.h"/>
@@ -72,6 +74,7 @@
             file="Source/ExternalLaunch.cpp"/>
       <FILE id="aC3kBr" name="ExternalLaunch.h" compile="0" resource="0"
             file="Source/ExternalLaunch.h"/>
+      <FILE id="fS4pRk" name="FaderStop.h" compile="0" resource="0" file="Source/FaderStop.h"/>
       <FILE id="F0jbMA" name="FileDialogs.h" compile="0" resource="0" file="Source/FileDialogs.h"/>
       <FILE id="CKzb4N" name="LibraryIndex.cpp" compile="1" resource="0"
             file="Source/LibraryIndex.cpp"/>

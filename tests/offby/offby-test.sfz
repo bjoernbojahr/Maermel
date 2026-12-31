@@ -1,4 +1,4 @@
-// group/off_by-Test (26.10.2026): Taste 42 = geschlossene Hi-Hat (group=1), Taste 46 = offene Hi-Hat (group=2, off_by=1),
+// group/off_by-Test: Taste 42 = geschlossene Hi-Hat (group=1), Taste 46 = offene Hi-Hat (group=2, off_by=1),
 // Taste 44 = Pedal-Hi-Hat (group=1, zwei Layer). Samples aus ../layer (dort erzeugen.py ausführen).
 <group> loop_mode=loop_continuous
 <region> sample=../layer/layer0.wav key=42 group=1

@@ -47,7 +47,7 @@ struct LocateChoice
 // Auswahl unter Dateien gleichen Namens:
 //  - mit Fingerabdruck: nur Kandidaten mit mindestens kMinOverlap gemeinsamen Samples; Vorrang hat der gleiche
 //    übergeordnete Ordner, danach die größere Übereinstimmung
-//  - ohne Fingerabdruck (Projekte von vor dem 11.10.2026): nur Kandidaten im gleichnamigen Ordner
+//  - ohne Fingerabdruck (sehr alte Projekte): nur Kandidaten im gleichnamigen Ordner
 //  - sind die besten zwei gleich gut, wird keiner gewählt (ambiguous)
 // candidateFingerprints[i] gehört zu candidateParents[i] (Name des übergeordneten Ordners).
 LocateChoice chooseCandidate (const std::vector<std::string>& candidateParents,

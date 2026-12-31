@@ -5,7 +5,6 @@
 //
 // DotMatrixFont.h – Märmel
 // Eigene Punktmatrix-Schrift 5 × 8 (Zeilen 0–6 = Zeichenhöhe, Zeile 7 = Unterlänge).
-// Erzeugt aus tools/dotfont.py – dort bearbeiten und mit tools/dotfont_export.py neu erzeugen.
 // Jede Zeile: 5 Bits, Bit 4 = linke Spalte.
 
 #pragma once

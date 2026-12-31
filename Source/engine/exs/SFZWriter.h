@@ -32,18 +32,16 @@ struct SfzWriterOptions
 
 std::string writeSfz (const Instrument& inst, const SfzWriterOptions& options);
 
-// --- Gruppe und Zone zusammenführen (seit 30.10.2026) ---
+// --- Gruppe und Zone zusammenführen ---
 //
 // Im EXS24 wirken Gruppe und Zone ZUSAMMEN, in SFZ ERSETZT ein Wert an der Region den Wert der Gruppe.
 // Darum schreibt der Writer an jede Region die wirksamen Werte und an die Gruppe keine dieser Werte mehr.
-// Regeln (von Björn im EXS24, in Dimension Pro 1.5, sforzando und Märmel nachgeprüft, 29.10.2026):
+// Regeln:
 //   - Tasten- und Velocity-Bereich: Schnittmenge aus Gruppe und Zone (die Gruppe schränkt ein)
 //   - Volume: Gruppe + Zone (dB addieren)
 //   - Pan: zwei Balance-Regler hintereinander. Je Regler: links = 1 bei Pan <= 0, sonst 1 - Pan/100;
 //          rechts = 1 bei Pan >= 0, sonst 1 + Pan/100. Gruppe und Zone werden multipliziert.
 //          Daraus EIN SFZ-Pan (Verhältnis von links und rechts) plus Lautstärke-Korrektur (lauterer Kanal).
-// Dieselben Regeln gelten für Björns Sample Mapper, EXS2SFZ und das interne Kommandozeilen-Programm;
-// die Testwerte stehen im Konzeptpapier (Offene Punkte) und in tests/exsmixtest.cpp.
 
 struct CombinedZone
 {
@@ -76,7 +74,7 @@ enum class SamplePathStrategy
 {
     NextToExs,              // Samples liegen direkt neben der EXS-Datei
     ExsFolderPlusSubfolder, // EXS-Ordner + letzter Ordnername aus dem Originalpfad
-    OriginalPath,           // absoluter Originalpfad aus der EXS-Datei
+    OriginalPath,           // absoluter Originalpfad aus der EXS-Datei, je Sample der eigene
     CustomFolder            // vom Nutzer gewählter Ordner
 };
 

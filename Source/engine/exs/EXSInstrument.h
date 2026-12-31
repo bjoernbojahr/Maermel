@@ -16,14 +16,14 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
 namespace exs
 {
 
-// Logic löscht Objekte nicht physisch aus der Datei, sondern markiert sie
-// mit 0x0B an Offset 12 des Chunks. Sie bleiben als Platzhalter im Array,
+// Gelöschte Objekte stehen weiter in der Datei. Sie bleiben als Platzhalter im Array,
 // damit die Indizes (zone.groupIndex, zone.sampleIndex) gültig bleiben.
 
 struct Zone
@@ -34,25 +34,25 @@ struct Zone
     int rootKey = 60;
     int keyLow = 0, keyHigh = 127;
 
-    bool velocityEnabled = false;          // Status-Bit 8: Velocity-Zone aktiv
+    bool velocityEnabled = false;          // Velocity-Bereich gilt
     int velocityLow = 0, velocityHigh = 127;
 
     int transpose = 0;                     // Halbtöne (EXS "Coarse")
     int tuneCents = 0;                     // Cent (EXS "Fine")
     int volumeDb = 0;
-    int pan = 0;                           // -100 … +100 wie SFZ (verifiziert an "AcKeyb St. Grandpiano 30.exs")
+    int pan = 0;                           // -100 … +100 wie SFZ
 
-    bool oneShot = false;                  // Status-Bit 1
-    bool pitchDisabled = false;            // Status-Bit 2 -> pitch_keytrack=0
-    bool reverse = false;                  // Status-Bit 4 -> direction=reverse
-    bool outputActive = false;             // Status-Bit 64: eigener EXS-Ausgang
-    int output = 0;                        // Byte 150: 0 = Main, 1 = 3/4, 2 = 5/6 ...
-    int volumeScale = 0;                   // Byte 73: EXS "Scale" (Einheit noch unklar)
+    bool oneShot = false;                  // SFZ: loop_mode=one_shot
+    bool pitchDisabled = false;            // SFZ: pitch_keytrack=0
+    bool reverse = false;                  // SFZ: direction=reverse
+    bool outputActive = false;             // eigener Ausgang
+    int output = 0;
+    int volumeScale = 0;
 
     bool loopEnabled = false;
-    bool loopEqualPower = false;           // Loop-Modus 3 = Loop + Equal Power
-    int64_t loopCrossfade = 0;             // Byte 96: Auto Crossfade Length (Einheit noch unklar)
-    int loopTune = 0;                      // EXS Loop Tune (in SFZ nicht standardisiert)
+    bool loopEqualPower = false;
+    int64_t loopCrossfade = 0;
+    int loopTune = 0;                      // in SFZ nicht vorgesehen
 
     int64_t startFrame = 0, endFrame = 0; // endFrame: je nach Ersteller inklusiv oder exklusiv
     int64_t loopStart = 0, loopEnd = 0;   // loopEnd exklusiv (wie im EXS gespeichert)
@@ -64,9 +64,9 @@ struct Zone
 enum class SelectMode
 {
     None,
-    KeySwitch,          // Rohwert 1
-    Controller,         // Rohwert 3
-    Other               // z. B. 2 = Select by Group, 4 = Pitch Bend (noch nicht umgesetzt)
+    KeySwitch,
+    Controller,
+    Other               // nicht umgesetzt
 };
 
 struct Group
@@ -76,13 +76,13 @@ struct Group
 
     int volumeDb = 0;
     int pan = 0;                           // -100 … +100 wie SFZ
-    int polyphony = 0;                     // EXS "Voices", 0 = unbegrenzt
+    int polyphony = 0;                     // 0 = unbegrenzt
     int velocityLow = 0, velocityHigh = 127;
     int keyLow = 0, keyHigh = 127;
 
     bool triggerOnRelease = false;
 
-    // Relative Offsets der Gruppe (Rohwerte, Einheiten noch zu klären)
+    // Relative Offsets der Gruppe
     int cutoffOffset = 0, resonanceOffset = 0;
     int attackOffset = 0, decayOffset = 0, sustainOffset = 0, releaseOffset = 0;
 
@@ -107,12 +107,26 @@ struct Sample
     int64_t dataOffset = 0;                // Beginn der Audiodaten in der Datei
 };
 
+// Klangeinstellungen des Instruments. Fehlt eine Nummer, ist dafür nichts festgelegt.
+struct Settings
+{
+    std::map<int, int> values;
+
+    bool has (int number) const { return values.count (number) > 0; }
+    int get (int number, int fallback) const
+    {
+        const auto found = values.find (number);
+        return found != values.end() ? found->second : fallback;
+    }
+};
+
 struct Instrument
 {
     std::string name;                      // interner Instrumentenname aus dem Header
     std::vector<Zone> zones;
     std::vector<Group> groups;
     std::vector<Sample> samples;
+    Settings settings;
 
     bool bigEndian = false;
     bool usedSignatureTypes = false;       // true = Chunk-Typ aus Signatur, false = Positionslogik

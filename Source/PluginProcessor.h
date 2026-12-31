@@ -129,7 +129,7 @@ public:
     void stepInstrument (int delta);
 
     // --- Live-Edit: SFZ in einem externen Editor bearbeiten -------------------
-    // Externer SFZ-Editor und Live-Edit (Stand 04.10.2026):
+    // Externer SFZ-Editor und Live-Edit:
     //  - Pfad zum Editor und die Einstellung „Live edit“ stehen in den Einstellungen (global, bleiben gespeichert).
     //    Die Einstellung erlaubt die Überwachung nur – sie startet sie nicht.
     //  - Die Taste EDIT öffnet das aktuelle Instrument im Editor. Ist Live-Edit erlaubt, beginnt zugleich die
@@ -257,7 +257,8 @@ private:
     void unloadInstrument();                           // Instrument entladen (Stille), über den Loader-Thread
     std::atomic<float>* rawParameter (const juce::String& id);   // getRawParameterValue mit Prüfung (Debug)
     void notifyHostAboutName();                        // Message-Thread: DAW über neuen Namen informieren
-    void applyParameterValues (const juce::XmlElement* preset);   // nullptr = Standardwerte
+    // preset nullptr = Standardwerte; startValues: Startwerte aus der EXS- bzw. SFZ-Datei, nur ohne Preset übergeben
+    void applyParameterValues (const juce::XmlElement* preset, const maermel::StartValues* startValues = nullptr);
     bool convertCurrentExsToSfz (juce::String& message);          // Message-Thread
     juce::String lastSaveMessage;
     std::unique_ptr<juce::XmlElement> createSettingsXml() const;  // alle Parameter, ohne Instrument
@@ -283,7 +284,7 @@ private:
     bool openInEditorInternal (juce::String& message);
     juce::String presetNote;                      // für die Info-Zeile, z. B. "Preset: Piano.sfzp" (unter infoLock)
 
-    // --- Einstellungen erst zusammen mit dem neuen Instrument übernehmen (seit 23.11.2026) ---
+    // --- Einstellungen erst zusammen mit dem neuen Instrument übernehmen ---
     // Früher wurden beim Instrumentwechsel die Einstellungen des neuen Instruments (Preset bzw. Standardwerte)
     // sofort gesetzt, das Instrument selbst kam aber erst nach dem Laden. Dazwischen spielte das alte Instrument
     // mit den neuen Einstellungen – z. B. ein lautes Instrument mit dem angehobenen Volume des leisen neuen
@@ -295,7 +296,7 @@ private:
     {
         bool active = false;                                 // es warten Einstellungen auf ein Instrument
         juce::File file;                                     // zu diesem Ladeauftrag gehören sie
-        std::unique_ptr<juce::XmlElement> preset;            // Werte; nullptr = Standardwerte
+        std::unique_ptr<juce::XmlElement> preset;            // Werte; nullptr = Startwerte der Datei, sonst Standard
         std::shared_ptr<const maermel::Instrument> loaded;   // fertig geladen, wartet auf die Übergabe
     };
     DeferredSettings deferred;                     // unter deferredLock

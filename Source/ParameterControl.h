@@ -33,17 +33,17 @@ struct Target
     int half;               // 0 = ganzer Weg; −1 = Poly-Hälfte, +1 = Mono-Hälfte des Routing-Faders
 };
 
-// Reihenfolge wie im Konzeptpapier: Cutoff, Resonance, Volume, Drive, Vel Env, Hüllkurven, LFO, zuletzt Lo-Fi/Chorus.
+// Reihenfolge im Menü: Cutoff, Resonance, Volume, Drive, Vel Env, Hüllkurven, LFO, zuletzt Lo-Fi/Chorus.
 // Gespeichert wird der Schlüssel (key), nicht die Position – neue Einträge dürfen also dazwischen stehen.
 // Menünamen mit Abschnitt („Amp Attack“), damit die geschlossene Auswahl zeigt, welche Hüllkurve gemeint ist.
-// (Amp Pan entfiel am 07.10.2026; gespeicherte Zuordnungen auf „amppan“ werden zu „off“)
+// (Amp Pan gibt es nicht mehr; gespeicherte Zuordnungen auf „amppan“ werden zu „off“)
 inline constexpr Target kTargets[] = {
     { "none",     "",             "",                "off",                "",                 0 },
     { "cutoff",   ids::cutoff,    "Filter",          "Cutoff",             "CUTOFF",           0 },
     { "resonance", ids::resonance,"Filter",          "Resonance",          "RESO",             0 },
     { "volume",   "volume",       "Amp",             "Volume",             "VOLUME",           0 },
     { "drive",    ids::drive,     "Filter",          "Drive",              "DRIVE",            0 },
-    // Vel Env nur im positiven Bereich (26.10.2026, Wunsch eines Key-Users): Controller 0 = 0, 127 = Maximum – wie die
+    // Vel Env nur im positiven Bereich (Controller 0 = 0, 127 = Maximum – wie die
     // LFO-Hälften, weil sich ein Controller schlecht genau auf die Mitte stellen lässt
     { "fvelenv",  "filtervel",    "Filter",          "Vel Env (positive)", "VEL ENV",         +1 },
     { "attack",   "attack",       "Amp Envelope",    "Amp Attack",         "AMP ENV A",        0 },
@@ -87,7 +87,7 @@ inline bool isAssignable (int cc) noexcept
     return cc >= 0 && cc < 120 && cc != 1 && cc != 64;
 }
 
-// Konfliktregel (Konzeptpapier „Doppelte Belegungen“):
+// Konfliktregel bei doppelten Belegungen:
 //  - ein Controller auf mehrere Ziele: erlaubt
 //  - mehrere Zeilen auf dasselbe Ziel (auch beide Hälften desselben LFO-Faders): Konflikt, es gilt die obere
 //  - Controller der Instrumentumschaltung: Konflikt

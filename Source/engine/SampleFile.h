@@ -75,7 +75,7 @@ bool loadSampleFile (const std::string& path, SampleData& out, std::string& erro
 uint64_t sampleMemoryFromHeader (const std::string& path);
 
 // ---------------------------------------------------------------------------------------------------------------
-// Grundton und Loop nur aus den Kopfdaten lesen (seit 19.10.2026; in Märmel selbst nicht benutzt – als Beispiel
+// Grundton und Loop nur aus den Kopfdaten lesen (in Märmel selbst nicht benutzt – als Beispiel
 // für andere Projekte, z. B. wenn ein Importer wie JUCEs AudioFormatReader sonst die ganze Datei einlesen würde).
 // Beide springen von Chunk zu Chunk (WAV: RIFF, AIFF/AIFC: FORM) und lesen nur die wenigen Bytes der
 // betreffenden Chunks – auch wenn diese hinter den Audiodaten liegen. Seit 1.0.4 nutzen sie denselben

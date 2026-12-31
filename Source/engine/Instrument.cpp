@@ -89,7 +89,7 @@ bool validateRegion (PlayableRegion& p, std::vector<std::string>& warnings)
 
     // Start. offset=0 (Standard, auch wenn nichts angegeben ist) ist immer gültig – auch bei einer Datei mit nur
     // EINEM Sample, wo Start und Ende zusammenfallen. Vorher meldete Märmel dort „offset=0 implausible“, obwohl gar
-    // kein Offset in der SFZ stand (kosmetisch, behoben 30.10.2026).
+    // kein Offset in der SFZ stand (nur kosmetisch).
     p.startFrame = s.offset;
     if (s.offset != 0 && (p.startFrame < 0 || p.startFrame >= p.endFrame))
     {
@@ -164,7 +164,7 @@ bool canOpen (const std::string& path)
     return (bool) f;
 }
 
-// Sample-Pfade auflösen, mit eng begrenztem Rückgriff bei umbenannten Instrumenten (seit 22.10.2026):
+// Sample-Pfade auflösen, mit eng begrenztem Rückgriff bei umbenannten Instrumenten:
 // Wurden „altname.sfz“ und der Ordner „altname Samples“ umbenannt (z. B. in „neuname“), ohne die Pfade in
 // der SFZ anzupassen, fehlen alle Samples. Nur dann wird der ERSTE Ordner des relativen Sample-Pfads ersetzt – erst
 // durch „<Instrument> Samples“, dann durch „<Instrument>“; Unterordner und Dateiname bleiben, wie sie sind
@@ -248,6 +248,7 @@ std::unique_ptr<Instrument> buildInstrument (const ParsedInstrument& parsed, con
     inst->sfzPath = sfzPath;
     inst->warnings = parsed.warnings;
     inst->ignoredOpcodes = parsed.ignoredOpcodes;
+    inst->startValues = startValuesFromSfz (parsed.sounds);
 
     SamplePathResolver paths (sfzPath);
 

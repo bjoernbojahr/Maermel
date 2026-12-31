@@ -263,7 +263,7 @@ private:
         int glideRemaining = 0;
 
         float velocityGain = 1.0f;     // Velocity-Lautstärke, wird vor dem Drive angewendet
-        float xfadeVel = 1.0f;         // Velocity-Überblendung (xfin/xfout_lovel/hivel), fest ab dem Anschlag
+        float xfadeVel = 1.0f;         // Überblendung nach Velocity und Taste (xfin/xfout_…vel, …key), fest ab dem Anschlag
         float xfadeCc = -1.0f;         // Controller-Überblendung, geglättet; -1 = noch nicht gesetzt
         int channel = 0;               // MIDI-Kanal der Note (Kanal-Aftertouch)
         float pressure = -1.0f;        // Aftertouch dieser Stimme, geglättet; -1 = noch nicht gesetzt
@@ -504,6 +504,7 @@ private:
     std::array<uint8_t, 128> ccValues {};   // Stand aller Controller (Start: 0)
     bool ccConditionsMet (const Region& s) const noexcept;
     static float velocityCrossfade (const Region& s, int velocity) noexcept;   // 0 … 1
+    static float keyCrossfade (const Region& s, int note) noexcept;            // 0 … 1, note wie bei der Auswahl der Region
     float controllerCrossfade (const Region& s) const noexcept;                // 0 … 1, aktueller Controllerstand
 
     int keyswitch = -1;                 // zuletzt gedrückter Keyswitch

@@ -108,6 +108,9 @@ juce::NormalisableRange<float> curvedRange (float lo, float hi, float exponent =
              [] (float start, float end, float v) { return juce::jlimit (start, end, v); });
 }
 
+// Info-Zeile beim Laden ohne Preset (bringt die Datei Startwerte mit, steht dort stattdessen „Settings from …“)
+constexpr const char* kNoPresetNote = "Default settings (no preset)";
+
 // Preset-Format (.sfzp und Zwischenablage)
 constexpr const char* kPresetTag = "MaermelPreset";
 // Version der Einstellungen in SFZP-Dateien, kopierten Einstellungen (Attribut "version") und DAW-Projekten
@@ -639,14 +642,20 @@ juce::AudioProcessorValueTreeState::ParameterLayout MaermelAudioProcessor::creat
     {
         const juce::String name = prefix.isEmpty() ? "Amp " : "Filter ";
         // VelA / VelD: Anteil der Zeit bei Velocity 127 an der Zeit bei Velocity 1 (100 % = keine Velocity-Wirkung).
+        // Vel Decay geht bis 200 %: über 100 % klingt ein harter Anschlag länger (Envelope::hardKnob).
         // Als Anteil der Reglerstellung gespeichert, damit VelA/VelD beim Drehen von Attack/Decay mitwandern.
         const std::pair<const char*, const char*> velocityParams[] = { { "velattack", "Vel Attack" }, { "veldecay", "Vel Decay" } };
         for (const auto& vel : velocityParams)
+        {
+            const juce::String id = prefix + vel.first;
+            const float highest = (id == "veldecay" || id == "fveldecay") ? 2.0f : 1.0f;
             add (std::make_unique<juce::AudioParameterFloat> (
-                juce::ParameterID { prefix + vel.first, 1 }, name + vel.second,
-                juce::NormalisableRange<float> (0.0f, 1.0f), 1.0f,
+                juce::ParameterID { id, 1 }, name + vel.second,
+                juce::NormalisableRange<float> (0.0f, highest), 1.0f,
                 juce::AudioParameterFloatAttributes().withStringFromValueFunction (percentText)
-                    .withValueFromStringFunction ([] (const juce::String& t) { return maermel::parse::percent (plain (t), 1.0f); })));
+                    .withValueFromStringFunction ([highest] (const juce::String& t)
+                                                  { return maermel::parse::percent (plain (t), 1.0f, (double) highest); })));
+        }
         add (bipolarParam (prefix + "sustaintime", name + "Sustain Time", sustainTimeText, parseSustainTime));
         add (std::make_unique<juce::AudioParameterFloat> (
             juce::ParameterID { prefix.isEmpty() ? "ampkey" : "fkey", 1 }, name + "Env Key",
@@ -1013,12 +1022,13 @@ maermel::Envelope::Params MaermelAudioProcessor::envelopeFromKnobs (const Envelo
     if (! changed)
         return {};   // unverändert: nichts umrechnen (der Aufrufer überträgt dann ohnehin nichts)
 
-    // Hauptregler = Zeit bei Velocity 1; VelA/VelD = Anteil davon für Velocity 127 (nie länger)
+    // Hauptregler = Zeit bei Velocity 1; VelA/VelD = Zeit bei Velocity 127 als Anteil davon. Beim
+    // Attack nie länger, beim Decay geht der Parameter bis 2 (Envelope::hardKnob).
     maermel::Envelope::Params e;
     e.attackSecondsVel1  = maermel::Envelope::timeFromKnob (now[0]);
     e.attackSeconds      = maermel::Envelope::timeFromKnob (now[0] * juce::jlimit (0.0f, 1.0f, now[1]));
     e.decaySecondsVel1   = maermel::Envelope::timeFromKnob (now[2]);
-    e.decaySeconds       = maermel::Envelope::timeFromKnob (now[2] * juce::jlimit (0.0f, 1.0f, now[3]));
+    e.decaySeconds       = maermel::Envelope::timeFromKnob (maermel::Envelope::hardKnob (now[2], juce::jlimit (0.0f, 2.0f, now[3])));
     e.sustainLevel       = now[4];
     e.sustainTimeSeconds = maermel::Envelope::sustainTimeFromKnob (now[5]);
     e.releaseSeconds     = maermel::Envelope::timeFromKnob (now[6]);
@@ -1159,7 +1169,7 @@ bool MaermelAudioProcessor::handleParameterControllers (const juce::MidiMessage&
         // JUMP bzw. abgeholt: Wert setzen (die Parameterglättung verhindert Knacken).
         // Bewusst ohne begin/endChangeGesture: Die Gesten gehören auf den Message-Thread. Folge: Im Touch- oder
         // Latch-Modus zeichnen manche DAWs die Bewegung evtl. nicht zuverlässig auf. Erst ändern, wenn ein Test mit
-        // Automationsaufnahme Probleme zeigt (Konzept, To-Do „Controller → Parameter über den Timer“).
+        // Automationsaufnahme Probleme zeigt.
         if (std::abs (wanted - current) > 1.0e-6f)
             param->setValueNotifyingHost (wanted);
         slot.lastSet = wanted;
@@ -1576,7 +1586,7 @@ void MaermelAudioProcessor::checkLiveEdit()
     }
 }
 
-void MaermelAudioProcessor::applyParameterValues (const juce::XmlElement* preset)
+void MaermelAudioProcessor::applyParameterValues (const juce::XmlElement* preset, const maermel::StartValues* startValues)
 {
     // Eintrag eines Parameters im Preset. SFZP-Dateien nennen die lesbaren Namen ("cutoff"); die kurze interne ID
     // wird ebenfalls angenommen. nullptr = Parameter fehlt im Preset.
@@ -1599,6 +1609,10 @@ void MaermelAudioProcessor::applyParameterValues (const juce::XmlElement* preset
         // Gespeichert sind tatsächliche Werte; fehlt ein Parameter im Preset, gilt sein Standardwert
         float value = ranged->convertFrom0to1 (ranged->getDefaultValue());
         const juce::String id = ranged->getParameterID();
+        if (startValues != nullptr)
+            for (const auto& start : *startValues)                   // kurze Liste, höchstens einige Dutzend Einträge
+                if (start.id == maermel::ids::presetName (id.toRawUTF8()))
+                    value = start.value;                             // mehrfach vorhanden: der letzte gilt
         if (auto* entry = findEntry (id))
             if (entry->hasAttribute ("value"))
                 value = storedParameterValue (*ranged, entry->getStringAttribute ("value"));   // geprüft, s. o.
@@ -2169,12 +2183,12 @@ void MaermelAudioProcessor::loadInstrumentFile (const juce::File& requestedFile,
     }
     else if (applyPreset && ! fixActive)
     {
-        // Instrument gewählt, LOCK aus: gleichnamiges Preset oder Standardwerte
+        // Instrument gewählt, LOCK aus: gleichnamiges Preset, sonst Startwerte aus der Datei bzw. Standardwerte
         const juce::File presetFile = file.withFileExtension ("sfzp");
         auto preset = presetFile.existsAsFile() ? juce::XmlDocument::parse (presetFile) : nullptr;
         const bool valid = isPresetElement (preset.get());
         deferSettings (file, valid ? preset.get() : nullptr);   // erst mit dem geladenen Instrument
-        note = valid ? "Preset: " + presetFile.getFileName() : juce::String ("Default settings (no preset)");
+        note = valid ? "Preset: " + presetFile.getFileName() : juce::String (kNoPresetNote);
     }
     else
     {
@@ -2413,6 +2427,8 @@ void MaermelAudioProcessor::loadInstrumentNow (const juce::File& file, bool live
         const juce::ScopedLock sl (infoLock);
         if (liveReload)
             info << "\nLive edit: reloaded at " << juce::Time::getCurrentTime().toString (false, true, true, true);
+        else if (presetNote == kNoPresetNote && ! instrument->startValues.empty())
+            info << "\nSettings from " << (file.hasFileExtension ("exs") ? "EXS" : "SFZ");
         else if (presetNote.isNotEmpty())
             info << "\n" << presetNote;
         instrumentInfo = info;
@@ -2500,7 +2516,11 @@ void MaermelAudioProcessor::handleAsyncUpdate()
         instrument = std::move (deferred.loaded);
         deferred.active = false;
     }
-    applyParameterValues (preset.get());                     // nullptr = Standardwerte
+    // Ohne Preset: Startwerte aus der EXS- bzw. SFZ-Datei, alles Übrige bleibt auf Standard
+    const maermel::StartValues* startValues = nullptr;
+    if (preset == nullptr && instrument != nullptr)
+        startValues = &instrument->startValues;
+    applyParameterValues (preset.get(), startValues);
     if (instrument != nullptr)
         handOverInstrument (std::move (instrument));
 }

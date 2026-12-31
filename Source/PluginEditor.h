@@ -4,7 +4,7 @@
 // Additional terms under section 7 of the license (attribution, name): see NOTICE.md
 //
 // PluginEditor.h – Märmel
-// Finales Design
+// Aufbau der Oberfläche
 // Fenster 1032 × 505 Punkte
 
 #pragma once

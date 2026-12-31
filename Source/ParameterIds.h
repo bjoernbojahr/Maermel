@@ -6,14 +6,14 @@
 // ParameterIds.h – Märmel
 // Kurze interne IDs für die sechs Parameter, die GarageBand als Smart Controls zeigen soll.
 //
-// Hintergrund (festgestellt am 12.10.2026): Audio Units und VST3 kennen Parameter nur über Nummern. JUCE bildet
+// Hintergrund: Audio Units und VST3 kennen Parameter nur über Nummern. JUCE bildet
 // die Nummer aus der internen ID als Prüfsumme (String::hashCode: jedes Zeichen × 31 aufaddiert). GarageBand
 // zeigt bei Plugins ohne eigene Zuordnung die Parameter mit den KLEINSTEN Nummern, aufsteigend von links nach
 // rechts. Kurze IDs ergeben sehr kleine Nummern: "g1" = 3242 … "g6" = 3247, "cutoff" dagegen über eine Milliarde.
 // So erscheinen genau diese sechs, in dieser Reihenfolge: Cutoff, Resonance, Drive, Filter Env, Glide, Lo-Fi.
 //
 // Die Nummern sind ab der Veröffentlichung fest (Automation in DAW-Projekten hängt daran) – nicht mehr ändern.
-// tools/paramidtest.cpp prüft, dass kein anderer Parameter eine kleinere Nummer hat.
+// tests/paramidtest.py prüft, dass kein anderer Parameter eine kleinere Nummer hat.
 //
 // In SFZP-Dateien und kopierten Einstellungen stehen weiter die lesbaren Namen ("cutoff" …); presetName() und
 // idFromPresetName() setzen beim Schreiben und Lesen um. Gelesen werden beide Formen.
@@ -32,7 +32,7 @@ inline constexpr const char* filterEnv = "g4";
 inline constexpr const char* glide     = "g5";
 inline constexpr const char* lofi      = "g6";
 
-struct Alias { const char* name; const char* id; };   // lesbarer Name (SFZP, bis 12.10.2026 auch ID) → kurze ID
+struct Alias { const char* name; const char* id; };   // lesbarer Name (SFZP, in frühen DAW-Projekten auch ID) → kurze ID
 inline constexpr Alias kAliases[] = {
     { "cutoff",    cutoff },
     { "resonance", resonance },

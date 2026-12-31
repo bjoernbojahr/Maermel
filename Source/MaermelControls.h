@@ -4,7 +4,7 @@
 // Additional terms under section 7 of the license (attribution, name): see NOTICE.md
 //
 // MaermelControls.h – Märmel
-// Eigene Bedienelemente des finalen Designs:
+// Eigene Bedienelemente:
 //   InstrumentDisplay  – Glas-Display mit Instrumentname bzw. Werteänderung, Pfeile zum Blättern
 //   ValueBox           – kleines Wertefeld (Punktmatrix) zu einem Regler; Doppelklick = Wert eintippen
 //   LedChoice          – Auswahlliste mit roten LEDs (Filtertyp)
@@ -14,6 +14,7 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include "FaderStop.h"
 #include "MaermelLook.h"
 
 #include <functional>
@@ -110,7 +111,8 @@ private:
 class VelMarker : public juce::Component, private juce::Slider::Listener   // bewusst ohne Tooltips
 {
 public:
-    // mainFader: A- bzw. D-Fader (gleiche Höhe wie diese Komponente); fraction: VelA/VelD (0 … 1, 1 = keine Wirkung)
+    // mainFader: A- bzw. D-Fader (gleiche Höhe wie diese Komponente); fraction: VelA/VelD (1 = auf dem Fader, keine
+    // Wirkung). Geht der Parameter bis 2 (VelD), lässt sich der Pfeil auch über den Fader hinausschieben.
     VelMarker (juce::Slider& mainFader, juce::RangedAudioParameter& fraction);
     ~VelMarker() override;
 
@@ -131,6 +133,8 @@ private:
 
     juce::Slider& main;
     float fraction = 1.0f;
+    float maxFraction = 1.0f;                // Ende des Parameterbereichs: 1 oder 2
+    FaderStop faderStop;                     // kurzes Anhalten beim Ziehen über den Fader
     bool dragging = false;                   // linke Maustaste gedrückt (Change-Gesture läuft)
     juce::ParameterAttachment attachment;
 };

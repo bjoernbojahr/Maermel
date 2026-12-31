@@ -33,11 +33,21 @@ public:
         return has (pos, 1) ? data[pos] : 0;
     }
 
-    // Echtes Int8 (Grenze 127) statt der früheren "> 101"-Regel
+    // mit Vorzeichen
     int s8 (size_t pos) const noexcept
     {
         const int v = u8 (pos);
         return v > 127 ? v - 256 : v;
+    }
+
+    int s16 (size_t pos) const noexcept
+    {
+        if (! has (pos, 2))
+            return 0;
+
+        const uint8_t* p = data + pos;
+        const int v = littleEndian ? p[0] | (p[1] << 8) : p[1] | (p[0] << 8);
+        return v > 32767 ? v - 65536 : v;
     }
 
     int32_t s32 (size_t pos) const noexcept
@@ -82,15 +92,12 @@ private:
     size_t size;
 };
 
-// Die Feld-Offsets entsprechen den Zahlen im Xojo-Original:
-// ManipulateMemory.Byte(o - 4 + i + 20)  ==  chunkStart + 16 + o
+// Position eines Feldes im Chunk
 constexpr size_t fieldPos (size_t chunkStart, size_t o) noexcept { return chunkStart + 16 + o; }
 
-enum class ChunkKind { Header, Zone, Group, Sample, Unknown };
+enum class ChunkKind { Header, Zone, Group, Sample, Settings, Unknown };
 
-// Typ im oberen Byte der Signatur (0x00000101 Header, 0x01000101 Zone ...).
-// Bitte an echten Dateien verifizieren – bei Unstimmigkeit greift die Positionslogik.
-// Märmel liest nur das Mapping; alle übrigen Chunks (auch die Instrument-Parameter) werden übersprungen.
+// Art des Chunks aus der Signatur; alle übrigen Chunks werden übersprungen
 ChunkKind kindFromSignature (int32_t sig) noexcept
 {
     switch (((uint32_t) sig >> 24) & 0x0F)
@@ -99,11 +106,12 @@ ChunkKind kindFromSignature (int32_t sig) noexcept
         case 1:  return ChunkKind::Zone;
         case 2:  return ChunkKind::Group;
         case 3:  return ChunkKind::Sample;
+        case 4:  return ChunkKind::Settings;
         default: return ChunkKind::Unknown;
     }
 }
 
-// Verhalten des Originals: erst N Zonen, dann Gruppen, dann Samples.
+// Dateien ohne diese Angabe: Reihenfolge Zonen, Gruppen, Samples
 ChunkKind kindFromPosition (int index, const Instrument& inst) noexcept
 {
     // Die Anzahlen stammen aus dem Dateikopf und sind nicht vertrauenswürdig (beschädigte Datei): negative Werte
@@ -149,8 +157,6 @@ void readZone (const ByteReader& r, Zone& z)
 
     z.loopCrossfade  = r.s32 (f (96));
     z.loopTune       = r.s8 (f (100));
-    // Loop-Optionen als Bits: 1 = Loop an, 2 = Equal Power, 4 = Play to End on Release. Nur Bit 0 schaltet den Loop
-    // (bis 1.0.7: jeder Wert > 0 – eine Zone mit Loop aus, aber Equal Power oder „Play to End“ loopte fälschlich).
     const int loopMode = r.u8 (f (101));
     z.loopEnabled    = (loopMode & 1) != 0;
     z.loopEqualPower = (loopMode & 2) != 0;
@@ -169,7 +175,7 @@ void readGroup (const ByteReader& r, Group& g)
     g.name         = r.cstring (f (4), 64);
     g.volumeDb     = r.s8 (f (68));
     g.pan          = r.s8 (f (69));
-    g.polyphony    = r.u8 (f (70));   // verifiziert an SC88pro_TR707_Kit.exs
+    g.polyphony    = r.u8 (f (70));
     g.velocityLow  = r.u8 (f (73));
     g.velocityHigh = r.u8 (f (74));
 
@@ -183,9 +189,7 @@ void readGroup (const ByteReader& r, Group& g)
         g.releaseOffset   = r.s32 (f (136));
     }
 
-    // Ältere Gruppen-Chunks (z. B. 160 Bytes) enden vor diesen Feldern.
-    // Das Original prüfte "Chunkgröße > 156" und las bei 160-Byte-Chunks
-    // die Auswahlfelder aus dem folgenden Chunk.
+    // Ältere Gruppen-Chunks enden vor diesen Feldern
     if (has (152))
     {
         const size_t chunkSize = r.length();
@@ -230,7 +234,7 @@ void readSample (const ByteReader& r, Sample& s)
     const size_t chunkSize = r.length();
 
     s.name = r.cstring (f (4), 64);
-    if (chunkSize > 660)                    // neuere Versionen: langer Dateiname
+    if (chunkSize > 660)                    // langer Dateiname
     {
         const std::string longName = r.cstring (f (404), 256);
         if (! longName.empty())             // leer -> kurzen Namen behalten
@@ -255,6 +259,33 @@ void readSample (const ByteReader& r, Sample& s)
     // "WAVE" bzw. "AIFF" steht rückwärts ab Feld 96
     s.formatTag = { (char) r.u8 (f (99)), (char) r.u8 (f (98)),
                     (char) r.u8 (f (97)), (char) r.u8 (f (96)) };
+}
+
+// Klangeinstellungen auslesen
+void readSettings (const ByteReader& r, Settings& s)
+{
+    auto f = [] (size_t o) { return fieldPos (0, o); };
+
+    const int count = r.s32 (f (68));
+    if (count < 0 || count > 255)
+        return;                             // beschädigte Datei
+    for (int i = 0; i < count; ++i)
+    {
+        const int number = r.u8 (f ((size_t) (72 + i)));
+        if (number != 0)
+            s.values[number] = r.s16 (f ((size_t) (72 + count + 2 * i)));
+    }
+
+    // Neuere Dateien haben eine zweite Liste
+    if (! r.has (f (372), 4))
+        return;
+    const int pairs = std::min (200, r.s32 (f (372)));
+    for (int i = 0; i < pairs; ++i)
+    {
+        const int number = r.s16 (f ((size_t) (376 + 4 * i)));
+        if (number > 0)
+            s.values[number] = r.s16 (f ((size_t) (378 + 4 * i)));
+    }
 }
 
 } // namespace
@@ -302,18 +333,15 @@ bool Parser::parse (const uint8_t* data, size_t size, Instrument& out, std::stri
 
         const size_t chunkSize = (size_t) dataSize + 84;
 
-        // Feld an Offset 12, unteres Byte: Bit 0x08 = von Logic als gelöscht markiertes Objekt; die Bits 0x01/0x02
-        // sind der Auswahlzustand im Editor. Vorkommende Werte (Auswertung von rund 15.000 EXS-Dateien): 0–3 für
-        // normale, 0x08, 0x0A und 0x0B für gelöschte Zonen und Gruppen. In Logic geprüft: Eine Zone mit 0x08 fehlt in
-        // der Zonenliste. Die oberen Bytes setzen neuere Logic-Versionen zusätzlich (z. B. 0xC000000B) – sie zählen
-        // hier nicht. Bis 1.0.6 wurde der ganze Wert mit 0x0B verglichen, in 1.0.7 das untere Byte mit 0x0B;
-        // gelöschte Objekte mit 0x08 oder 0x0A klangen deshalb noch mit.
+        // Als gelöscht markiertes Objekt.
         // Das Objekt wird trotzdem eingelesen und nur markiert, sonst verschieben sich
         // die Indizes aller folgenden Gruppen bzw. Samples.
         const bool deleted = (r.s32 (pos + 12) & 0x08) != 0;
 
-        const ChunkKind kind = out.usedSignatureTypes ? kindFromSignature (r.s32 (pos))
-                                                      : kindFromPosition (index, out);
+        ChunkKind kind = out.usedSignatureTypes ? kindFromSignature (r.s32 (pos))
+                                                : kindFromPosition (index, out);
+        if (! r.littleEndian && r.s32 (pos) == 0x00010004)
+            kind = ChunkKind::Settings;
 
         switch (kind)
         {
@@ -340,6 +368,10 @@ bool Parser::parse (const uint8_t* data, size_t size, Instrument& out, std::stri
                 out.samples.emplace_back();
                 readSample (r.sub (pos, chunkSize), out.samples.back());
                 out.samples.back().deleted = deleted;
+                break;
+
+            case ChunkKind::Settings:
+                readSettings (r.sub (pos, chunkSize), out.settings);
                 break;
 
             case ChunkKind::Unknown:

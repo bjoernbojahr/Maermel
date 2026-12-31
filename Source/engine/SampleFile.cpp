@@ -193,7 +193,7 @@ uint64_t nextChunkPosition (FileReader& file, uint64_t body, uint32_t size, bool
     const bool unpaddedKnown = unpaddedOk && knownChunkId (idUnpadded);
     unsigned char padByte = 0;
     file.readAt (unpadded, &padByte, 1);          // hinter dem Dateiende: bleibt 0
-    // Beispiel (gefunden 08.10.2026): inst (7 Byte) ohne Füllbyte, direkt dahinter data mit kleiner Länge und stillem
+    // Beispiel: inst (7 Byte) ohne Füllbyte, direkt dahinter data mit kleiner Länge und stillem
     // Anfang – mit Füllbyte gelesen ergibt sich der Schein-Chunk „atab“ mit plausibler Länge.
     return readWithoutPadding (paddedOk, unpaddedOk, paddedKnown, unpaddedKnown, padByte) ? unpadded : padded;
 }
@@ -346,7 +346,7 @@ SampleLayout readWavLayout (FileReader& file, Purpose purpose)
     int formatTag = 0, blockAlign = 0;
     bool haveFmt = false, haveData = false, haveSmpl = false, haveInst = false;
     bool fmtTooShort = false, sawWaveList = false;
-    // Doppelte Chunks (entschieden 17.10.2026): jeweils der ERSTE gilt, spätere werden übersprungen – wie bei
+    // Doppelte Chunks: jeweils der ERSTE gilt, spätere werden übersprungen – wie bei
     // üblicher Audiosoftware. Ein zu kurzer smpl/inst zählt nur als „gefunden“, wenn er den Grundton liefert
     // (smpl ab 16 Bytes, inst ab 1 Byte); sonst darf ein späterer gelten. fmt zählt immer – ist er zu kurz, wird die
     // Datei abgelehnt.

@@ -4,7 +4,7 @@
 // Additional terms under section 7 of the license (attribution, name): see NOTICE.md
 //
 // MaermelLook.h – Märmel
-// Finales Design (nach der abgestimmten Stilprobe, siehe Konzeptpapier „Gestaltung“):
+// Aussehen der Oberfläche:
 // gebürstetes Grau, dezente Sektionsrahmen, schwarzes „Plastikglas“ mit türkisblauer Punktmatrix,
 // schwarze Drehknöpfe mit rotem Zeiger, silberne Fader, Tasten mit hellblauem Leuchten, rote LEDs.
 // Alles wird im Code gezeichnet (keine Bilder), damit es in jeder Größe und auf jedem Bildschirm scharf ist.
@@ -81,7 +81,7 @@ juce::Image makeBrushedBackground (int widthPx, int heightPx, bool blue = false)
 // Raster – dort wird ein Abstand von 2 Bildpunkten gewählt (Punkt 1 + Lücke 1), etwas größer, aber scharf.
 struct DotText
 {
-    static constexpr float kPitch = 1.5f;   // logischer Punktabstand (Konzept: einheitlich 1,5)
+    static constexpr float kPitch = 1.5f;   // logischer Punktabstand (überall gleich)
 
     // Fenstergröße aus der Märmel-Einstellung (1 = 100 %), ohne Bildschirm- und Host-Faktor. Wird vom Fenster bei
     // jeder Größenänderung gesetzt; die Einstellung gilt für alle Märmel-Fenster gemeinsam.

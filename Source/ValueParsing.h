@@ -90,11 +90,11 @@ inline float timeKnob (const std::string& text, double maxSeconds, float fallbac
 }
 
 // --- Prozent: "75 %" / "75" → 0,75 (begrenzt auf 0 … 1) ---
-inline float percent (const std::string& text, float fallback)
+inline float percent (const std::string& text, float fallback, double highest = 1.0)   // highest 1 = 100 %
 {
     bool ok = false;
     const double v = number (text, ok);
-    return ok ? (float) clamp (v / 100.0, 0.0, 1.0) : fallback;
+    return ok ? (float) clamp (v / 100.0, 0.0, highest) : fallback;
 }
 
 // --- LFO-Routing: "Poly 30 %" → -0,3; "Mono 30 %" → +0,3; "-30" → -0,3 ---

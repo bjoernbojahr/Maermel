@@ -23,7 +23,7 @@ public:
     // Notennummer (z. B. "60") oder Notenname (z. B. "c4", "f#1", "eb-1"),
     // gezählt nach SFZ-Spezifikation mit C4 = 60. octave_offset / note_offset werden wie bei sfizz und Sforzando
     // auf die Tastenwerte der Datei ADDIERT: Wert + 12 × octave_offset + note_offset (sfzformat.com: mit
-    // octave_offset=-1 wird C4 zur MIDI-Note 48). Bis 13.10.2026 war das Vorzeichen vertauscht.
+    // octave_offset=-1 wird C4 zur MIDI-Note 48).
     // Keyswitch-Noten werden ohne Offsets gelesen (wie Sforzando).
     // Gibt false zurück, wenn der Wert nicht lesbar ist.
     static bool parseNote (const std::string& value, int octaveOffset, int noteOffset, int& result);

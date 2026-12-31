@@ -61,7 +61,7 @@ const juce::Typeface::Ptr& barlowSemiBold()
 juce::Font labelFont (float height, bool strong)
 {
    #if MAERMEL_HAS_BARLOW
-    // Barlow Semi Condensed Medium, 10 % größer als die Maße des Entwurfs (Barlow hat niedrigere Großbuchstaben);
+    // Barlow Semi Condensed Medium, 10 % größer als die angegebene Höhe (Barlow hat niedrige Großbuchstaben);
     // Schriftzug in SemiBold. Am fertigen Bild abgestimmt.
     const auto& face = strong ? barlowSemiBold() : barlowMedium();
     if (face != nullptr)

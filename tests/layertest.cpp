@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Additional terms under section 7 of the license (attribution, name): see NOTICE.md
 //
-// layertest.cpp – prüft die Noten-Zählung (seit 19.10.2026) mit tests/layer/layer-test.sfz:
+// layertest.cpp – prüft die Noten-Zählung mit tests/layer/layer-test.sfz:
 // Stimmenzahl = Noten; eine Note mit 6 Layern belegt eine Stimme; verdrängt werden immer ganze Noten.
 // Aufruf: layertest tests/layer/layer-test.sfz
 #define private public

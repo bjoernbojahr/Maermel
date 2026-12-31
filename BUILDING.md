@@ -150,9 +150,9 @@ build system.
 ## 5. Engine tests (without JUCE)
 
 The folder `tests/` contains small command-line programs that test the sound engine directly, together
-with their test data. They cover the engine as a whole (rendering, voices, loader, export); regression tests for
-single bugs are kept separately by the maintainer and are not part of the repository. They need only a C++17 compiler, no JUCE. Each program is built together with the
-engine sources – from the project folder, for example on macOS or Linux:
+with their test data. They cover the engine as a whole (rendering, voices, loader, export).
+They need only a C++17 compiler, no JUCE. Each program is built together with the engine
+sources – from the project folder, for example on macOS or Linux:
 
     g++ -std=c++17 -O2 -Wall -Wextra -ISource/engine -ISource \
         tests/stucktest.cpp Source/engine/*.cpp Source/engine/exs/*.cpp -o stucktest
@@ -166,7 +166,10 @@ are found:
 | --- | --- | --- |
 | `stucktest` | thousands of random note sequences – no voice may keep hanging | `stucktest layer/layer-test.sfz offby/offby-test.sfz xfade/xfade-test.sfz` |
 | `layertest` | voice limit counts notes, layers are never cut in half | `layertest layer/layer-test.sfz` |
-| `veltest` | velocity curves and offsets | `veltest` |
+| `veltest` | velocity curves and offsets, dragging the "Vel Decay" arrow across its fader | `veltest` |
+| `startvalues` | start values for the knobs taken from SFZ files (since 1.0.10) | `startvalues` |
+| `keyxfadetest` | key crossfades (since 1.0.10) | `keyxfadetest` |
+| `exsfuzz` | damaged EXS files must never crash the import (since 1.0.10); build it with `-O1 -g -fsanitize=address,undefined` | `exsfuzz 1 20000 instrument.exs` |
 | `locatortest` | finding an instrument of a DAW project on another computer | `locatortest` |
 | `exporttest` | "Export instrument…" (rewrite SFZ, collect samples) | `exporttest instrument.sfz targetfolder name` |
 | `sfzrender` | plays an SFZ file from an event list and writes a WAV file – to listen to the engine without a DAW | `sfzrender xfade/xfade-test.sfz xfade/ev-pedal.txt out.wav` |

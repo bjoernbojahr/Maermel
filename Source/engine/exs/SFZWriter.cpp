@@ -85,7 +85,7 @@ double balanceRight (int pan) { return pan >= 0 ? 1.0 : 1.0 + pan / 100.0; }
 void writeGroupOpcodes (std::ostream& o, const Group& g)
 {
     // Tasten- und Velocity-Bereich, Volume und Pan der Gruppe stehen NICHT mehr hier, sondern sind in jede
-    // Region eingerechnet (seit 30.10.2026, siehe combineGroupAndZone). In SFZ würde eine Region mit eigenen
+    // Region eingerechnet (siehe combineGroupAndZone). In SFZ würde eine Region mit eigenen
     // Werten die Gruppe sonst einfach überschreiben – anders als im EXS24, wo beide zusammenwirken.
 
     if (g.polyphony > 0)
@@ -107,7 +107,7 @@ void writeGroupOpcodes (std::ostream& o, const Group& g)
 }
 
 // Kommentarzeile unter <group>: welche Werte der EXS-Gruppe in die Regionen eingerechnet sind.
-// Ohne '=' und ohne spitze Klammern (manche Player stolpern darüber, siehe Konzept „Kompatibilität“).
+// Ohne '=' und ohne spitze Klammern (manche Player stolpern darüber).
 void writeGroupInfo (std::ostream& o, const Group& g, const std::string& nl)
 {
     std::string parts;
@@ -387,7 +387,9 @@ SamplePathResult resolveSamplePaths (const Instrument& inst,
 
     for (const auto& s : inst.samples)
     {
-        const std::string full = prefix + s.name;
+        // Am Originalpfad hat jedes Sample seinen eigenen Ordner (gemeinsam genutzte Samples liegen oft woanders)
+        const bool ownFolder = strategy == SamplePathStrategy::OriginalPath && ! s.path.empty();
+        const std::string full = (ownFolder ? withTrailingSlash (s.path) : prefix) + s.name;
         const bool ok = fileExists && fileExists (full);
 
         result.fullPaths.push_back (full);

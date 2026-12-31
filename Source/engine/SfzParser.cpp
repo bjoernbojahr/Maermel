@@ -249,8 +249,83 @@ bool parseFloat (const std::string& v, float& out)
     return true;
 }
 
-// Opcodes, die Märmel bewusst nicht aus der Datei übernimmt (Klangparameter,
-// für die die Oberfläche zuständig ist). Sie werden gesammelt und gemeldet.
+// Beginnt der Name mit 'prefix'? Dann steht in 'rest', was danach kommt.
+bool startsWith (const std::string& name, const char* prefix, std::string& rest)
+{
+    const size_t n = std::strlen (prefix);
+    if (name.compare (0, n, prefix) != 0)
+        return false;
+    rest = name.substr (n);
+    return true;
+}
+
+// Klang-Opcodes, aus denen beim Laden Startwerte für die Regler werden (StartValues.h). nullptr = keiner davon.
+// Dateien aus Dimension Pro benutzen auch kürzere Namen: amp_attack statt ampeg_attack, fil_depth statt fileg_depth.
+// lowest/highest: erlaubter Bereich nach der SFZ-Beschreibung, großzügig ausgelegt.
+SoundOpcode* findSoundOpcode (RegionSound& s, const std::string& name, float& lowest, float& highest)
+{
+    lowest = -12000.0f;                              // die meisten Werte sind Stärken in Cent
+    highest = 12000.0f;
+    if (name == "cutoff")          { lowest = 0.0f; highest = 96000.0f; return &s.cutoff; }
+    if (name == "resonance")       { lowest = 0.0f; highest = 40.0f;    return &s.resonance; }
+    if (name == "amp_veltrack")    { lowest = -100.0f; highest = 100.0f; return &s.ampVeltrack; }
+    if (name == "fil_keytrack")    return &s.filterKeytrack;
+    if (name == "fil_veltrack")    return &s.filterVeltrack;
+    if (name == "bend_up" || name == "bendup") return &s.bendUp;
+
+    std::string rest;
+    // LFOs: Tiefe (auch zusätzlich über das Modulationsrad), Frequenz und Delay
+    LfoOpcodes* lfo = nullptr;
+    if      (startsWith (name, "pitchlfo_", rest)) lfo = &s.pitchLfo;
+    else if (startsWith (name, "fillfo_", rest))   lfo = &s.filterLfo;
+    else if (startsWith (name, "amplfo_", rest))   lfo = &s.ampLfo;
+    if (lfo != nullptr)
+    {
+        if (rest == "depth")                               return &lfo->depth;
+        if (rest == "depthcc1" || rest == "depth_oncc1")   return &lfo->wheelDepth;
+        lowest = 0.0f;
+        highest = 100.0f;
+        if (rest == "freq")                                return &lfo->frequency;
+        if (rest == "delay")                               return &lfo->delay;
+        return nullptr;
+    }
+
+    // Hüllkurven
+    const bool isFilter = startsWith (name, "fileg_", rest) || startsWith (name, "fil_", rest);
+    if (! isFilter && ! startsWith (name, "ampeg_", rest) && ! startsWith (name, "amp_", rest))
+        return nullptr;
+    if (isFilter && rest == "depth")       return &s.filterEnvDepth;
+    if (isFilter && rest == "vel2depth")   return &s.filterEnvVelToDepth;
+
+    EnvelopeOpcodes& e = isFilter ? s.filterEnvelope : s.ampEnvelope;
+    lowest = -100.0f;                                // Zeiten in Sekunden, Sustain in Prozent
+    highest = 100.0f;
+    if (rest == "vel2attack")   return &e.velToAttack;
+    if (rest == "vel2decay")    return &e.velToDecay;
+    lowest = 0.0f;
+    if (rest == "attack")       return &e.attack;
+    if (rest == "hold")         return &e.hold;
+    if (rest == "decay")        return &e.decay;
+    if (rest == "sustain")      return &e.sustain;
+    if (rest == "release")      return &e.release;
+    return nullptr;
+}
+
+// fil_type → Stellung des Reglers Filter Type: 1 LPF12, 2 LPF24, 3 HPF, 4 BPF, 0 = gibt es in Märmel nicht
+int filterTypeFromSfz (const std::string& value)
+{
+    std::string poles;
+    if (startsWith (value, "lpf_", poles))
+        return poles.rfind ("4p", 0) == 0 || poles.rfind ("6p", 0) == 0 ? 2 : 1;
+    if (startsWith (value, "hpf_", poles))
+        return 3;
+    if (startsWith (value, "bpf_", poles))
+        return 4;
+    return 0;
+}
+
+// Übrige Klang-Opcodes, die Märmel bewusst nicht aus der Datei übernimmt (dafür ist die Oberfläche zuständig
+// oder es gibt sie in Märmel nicht). Sie werden gesammelt und gemeldet.
 bool isKnownIgnoredOpcode (const std::string& name)
 {
     static const char* prefixes[] = { "ampeg_", "fileg_", "pitcheg_", "amplfo_", "fillfo_", "pitchlfo_",
@@ -332,6 +407,7 @@ private:
     // neu aufgebaut wird sie erst bei der nächsten Region. Das Ergebnis ist gleich, weil die Region-Opcodes wie
     // bisher zuletzt angewendet werden und damit gewinnen.
     Region groupTemplate;
+    RegionSound groupSoundTemplate;
     bool templateValid = false;
 
 
@@ -400,11 +476,12 @@ private:
     }
 
 
-    void apply (Region& r, const std::string& name, const std::string& value)
+    void apply (Region& r, RegionSound& sound, const std::string& name, const std::string& value)
     {
         int n = 0;
         int64_t i = 0;
         float f = 0.0f;
+        float lowest = 0.0f, highest = 0.0f;
 
         // Werte auf sinnvolle Bereiche begrenzen (SFZ-Spezifikation, großzügig): Unsinnswerte aus beschädigten
         // oder fremden Dateien dürfen weder überlaufen noch die Tonhöhe ins Unendliche treiben (gefunden beim
@@ -495,7 +572,7 @@ private:
         else if (name == "polyphony")       { if (parseInt64 (value, i)) r.polyphony = clampInt (i, 0, 1000); }
         else if (name == "group")           { if (parseInt64 (value, i)) r.group = clampInt (i, -100000, 100000); }
         else if (name == "off_by")          { if (parseInt64 (value, i)) r.offBy = clampInt (i, -100000, 100000); }
-        // Überblendungen per Velocity und Controller (andere xf-Opcodes, z. B. per Taste, bleiben unbeachtet)
+        // Überblendungen per Velocity und Controller (nach Tasten: siehe unten)
         else if (name == "xfin_lovel" || name == "xfin_hivel" || name == "xfout_lovel" || name == "xfout_hivel")
         {
             if (parseInt64 (value, i))
@@ -509,6 +586,12 @@ private:
         }
         else if (name == "xf_velcurve")     r.xfVelPower = toLower (value) != "gain";
         else if (name == "xf_cccurve")      r.xfCcPower = toLower (value) != "gain";
+        // Überblendung nach Tasten: Werte sind Noten (auch "c4"), octave_offset und note_offset gelten wie bei lokey
+        else if (name == "xfin_lokey")      { if (note (value, n, name)) { r.xfinLoKey  = n; r.hasKeyCrossfade = true; } }
+        else if (name == "xfin_hikey")      { if (note (value, n, name)) { r.xfinHiKey  = n; r.hasKeyCrossfade = true; } }
+        else if (name == "xfout_lokey")     { if (note (value, n, name)) { r.xfoutLoKey = n; r.hasKeyCrossfade = true; } }
+        else if (name == "xfout_hikey")     { if (note (value, n, name)) { r.xfoutHiKey = n; r.hasKeyCrossfade = true; } }
+        else if (name == "xf_keycurve")     r.xfKeyPower = toLower (value) != "gain";
         else if ((name.rfind ("xfin_locc", 0) == 0 || name.rfind ("xfin_hicc", 0) == 0
                   || name.rfind ("xfout_locc", 0) == 0 || name.rfind ("xfout_hicc", 0) == 0)
                  && std::isdigit ((unsigned char) name.back()))
@@ -535,6 +618,15 @@ private:
                 warnOnce ("Invalid crossfade '" + name + "=" + value + "'" + atLine());
             }
         }
+        else if (name == "fil_type" || name == "filtype")
+        {
+            sound.filterType = filterTypeFromSfz (toLower (value));
+        }
+        else if (SoundOpcode* soundOpcode = findSoundOpcode (sound, name, lowest, highest))
+        {
+            if (parseFloat (value, f))
+                *soundOpcode = { clampFloat (f, lowest, highest), true };
+        }
         else if (isKnownIgnoredOpcode (name))
         {
             ignored.insert (name);
@@ -554,22 +646,24 @@ private:
         if (! templateValid)
         {
             groupTemplate = Region();
+            groupSoundTemplate = RegionSound();
             for (const auto* ops : { &globalOps, &masterOps, &groupOps })
                 for (const auto& op : *ops)
                 {
                     opLine = op.line;
-                    apply (groupTemplate, op.name, op.value);
+                    apply (groupTemplate, groupSoundTemplate, op.name, op.value);
                 }
             templateValid = true;
         }
 
         Region r = groupTemplate;        // Kopie: Werte aus <global>/<master>/<group> schon enthalten
+        RegionSound sound = groupSoundTemplate;
         r.lineNumber = regionLine;
         r.polyphonyGroup = groupIndex;   // ohne group=: je <group>-Header (Märmels großzügige Auslegung)
         for (const auto& op : regionOps)
         {
             opLine = op.line;
-            apply (r, op.name, op.value);
+            apply (r, sound, op.name, op.value);
         }
         // Mit group= zählt die Gruppen-Polyphonie über diese Nummer (wie in der SFZ-Spezifikation), auch über
         // mehrere <group>-Header hinweg; eigener Zahlenbereich, damit sie nicht mit den Header-Indizes kollidiert
@@ -608,6 +702,8 @@ private:
             // einen unsinnigen Pfad wie "Samples//Users/…"
             if (! isAbsolutePath (r.samplePath))
                 r.samplePath = defaultPath + r.samplePath;
+            if (r.trigger != Trigger::Release)
+                result.sounds.push_back (sound);       // Release-Samples haben eigene Hüllkurven, sie zählen nicht mit
             result.regions.push_back (std::move (r));
         }
 

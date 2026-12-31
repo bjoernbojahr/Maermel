@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Märmel – Testdateien für die Noten-Zählung (19.10.2026): kurze Sinus-Samples (Mono und Stereo), 2 s lang
+# Märmel – Testdateien für die Noten-Zählung: kurze Sinus-Samples (Mono und Stereo), 2 s lang
 import math, struct, wave
 def write(name, freq, stereo=False, seconds=2.0, sr=44100):
     n = int(seconds * sr)

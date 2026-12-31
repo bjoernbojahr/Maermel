@@ -17,7 +17,6 @@ namespace maermel
 
 // Sample Start: größter Versatz ab dem Nullpunkt (Start) bzw. größte Verschiebung nach Anschlag (Vel, ±).
 // Gilt für Engine, Anzeige und Eingabe gemeinsam. Bei kürzeren Samples wirkt der Regler über deren ganze Länge.
-// (Bis 06.10.2026: 200 ms.)
 inline constexpr double kSampleStartMaxMs = 1000.0;
 
 enum class Trigger
@@ -78,18 +77,22 @@ struct Region
     struct CcCondition { int cc = 0; int lo = 0; int hi = 127; };
     std::vector<CcCondition> ccConditions;
 
-    // Überblendungen (SFZ 1, seit 19.10.2026): Velocity beim Anschlag, Controller laufend während die Note klingt.
+    // Überblendungen (SFZ 1): Velocity beim Anschlag, Controller laufend während die Note klingt.
     // xfin: unter lo stumm, ab hi voll; xfout: bis lo voll, ab hi stumm. Kurve: power (gleiche Leistung, Standard)
     // oder gain (linear). Standardwerte lassen die Region unverändert.
     int xfinLoVel = 0, xfinHiVel = 0, xfoutLoVel = 127, xfoutHiVel = 127;
     bool xfVelPower = true;
+    // Ebenso nach Tasten, fest ab dem Anschlag. Die allermeisten Regionen haben keine (hasKeyCrossfade = false).
+    bool hasKeyCrossfade = false;
+    bool xfKeyPower = true;
+    int xfinLoKey = 0, xfinHiKey = 0, xfoutLoKey = 127, xfoutHiKey = 127;
     struct CcCrossfade { int cc = 0; int inLo = 0, inHi = 0, outLo = 127, outHi = 127; };
     std::vector<CcCrossfade> ccCrossfades;
     bool xfCcPower = true;
 
     int polyphony = 0;              // 0 = unbegrenzt
     int polyphonyGroup = -1;        // Index des umgebenden <group>-Headers, oder aus group= (siehe Parser)
-    // group= / off_by= (SFZ 1, seit 26.10.2026): Schlägt eine Region mit group = X an, verstummen alle klingenden
+    // group= / off_by= (SFZ 1): Schlägt eine Region mit group = X an, verstummen alle klingenden
     // Regionen mit off_by = X (schnell ausgeblendet) – z. B. geschlossene Hi-Hat beendet die offene. 0 = keine Gruppe.
     int group = 0;
     int offBy = 0;
@@ -97,11 +100,45 @@ struct Region
     int lineNumber = 0;             // Zeile des <region>-Headers, für Meldungen
 };
 
+// Klang-Opcode einer Region: Wert und ob er in der Datei steht (sonst gilt der SFZ-Standardwert)
+struct SoundOpcode
+{
+    float value = 0.0f;
+    bool given = false;
+};
+
+struct EnvelopeOpcodes                    // ampeg_… und fileg_…, Zeiten in Sekunden, Sustain in Prozent
+{
+    SoundOpcode attack, hold, decay, sustain { 100.0f, false }, release;
+    SoundOpcode velToAttack, velToDecay;  // Sekunden zusätzlich bei Velocity 127
+};
+
+struct LfoOpcodes                         // pitchlfo_…, fillfo_…, amplfo_…
+{
+    SoundOpcode depth, wheelDepth;        // Cent bzw. dB; wheelDepth zusätzlich bei voll aufgedrehtem Modulationsrad
+    SoundOpcode frequency, delay;         // Hz, Sekunden
+};
+
+// Klangwerte einer Region. Märmel hat dafür Regler für das ganze Instrument, sie dienen nur als Startwerte
+// (StartValues.h). Bewusst getrennt von Region: Der Synth geht beim Anschlag alle Regionen durch, dort sollen
+// nur Daten liegen, die er braucht.
+struct RegionSound
+{
+    EnvelopeOpcodes ampEnvelope, filterEnvelope;
+    LfoOpcodes pitchLfo, filterLfo, ampLfo;
+    SoundOpcode ampVeltrack { 100.0f, false };                    // Prozent
+    SoundOpcode bendUp { 200.0f, false };                         // Cent
+    int filterType = 1;                                           // wie der Regler Filter Type, 0 = nicht vorhanden
+    SoundOpcode cutoff, resonance, filterKeytrack;                // Hz, dB, Cent je Taste
+    SoundOpcode filterVeltrack, filterEnvDepth, filterEnvVelToDepth;   // Cent
+};
+
 struct ParsedInstrument
 {
     std::vector<Region> regions;
+    std::vector<RegionSound> sounds;           // Regionen, die beim Anschlag klingen (ohne trigger=release)
     std::vector<std::string> warnings;
-    std::vector<std::string> ignoredOpcodes;   // bekannte SFZ-Opcodes, die die Oberfläche übernimmt
+    std::vector<std::string> ignoredOpcodes;   // bekannte SFZ-Opcodes, die Märmel nicht übernimmt
 };
 
 } // namespace maermel

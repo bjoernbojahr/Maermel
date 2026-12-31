@@ -4,7 +4,7 @@
 // Additional terms under section 7 of the license (attribution, name): see NOTICE.md
 //
 // PluginEditor.cpp – Märmel
-// Finales Design. Positionen in Punkten wie in der abgestimmten Stilprobe (tools/stilprobe_zeichnen.py, internes Hilfsskript – nicht im öffentlichen Repository).
+// Hier wird die Oberfläche aufgebaut und gezeichnet. Alle Positionen in Punkten.
 
 #include "PluginEditor.h"
 #include "ParameterControl.h"
@@ -32,7 +32,7 @@ constexpr int kNotesItem = 5;        // Tafel „Loading notes“
 constexpr int kExportItem = 6;       // aktuelles Instrument mit Samples exportieren
 constexpr int kFirstFileItem = 1000;
 
-// Gemeinsame Linien (siehe Konzeptpapier „Gemeinsame Linien“)
+// Gemeinsame Linien, damit Beschriftungen und Regler nebeneinander auf gleicher Höhe stehen
 constexpr float kLineLabel  = 255.0f;   // untere Beschriftungslinie der oberen Reihe
 constexpr float kLineValue  = 233.0f;   // Wertefelder darüber
 constexpr float kKnobTop    = 104.0f;   // obere Drehknöpfe (Höhe Drive)
@@ -1374,7 +1374,7 @@ void MaermelAudioProcessorEditor::updateBackground (float scale)
 void MaermelAudioProcessorEditor::paintFixedParts (juce::Graphics& g)
 {
     // ---------------- Kopfzeile ----------------
-    drawGlass (g, { 122.0f + kGx, 13.0f, 235.0f, 30.0f }, 4.0f, 2.0f);   // Stimmenwahl: dunkler Rand oben 2 Punkte (Skizze)
+    drawGlass (g, { 122.0f + kGx, 13.0f, 235.0f, 30.0f }, 4.0f, 2.0f);   // Stimmenwahl: dunkler Rand oben 2 Punkte
     drawLabel (g, juce::String::fromUTF8 ("Märmel"), 1018.0f, 15.0f, 21.0f, juce::Justification::right, colours::red, true);
 
     // ---------------- Sample Start and Tune ----------------

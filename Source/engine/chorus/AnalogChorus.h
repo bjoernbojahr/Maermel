@@ -54,7 +54,7 @@ namespace bjchorus
     // Faktor (nicht die dB-Zahl), damit der Effekt von 0 % aus sauber aus der
     // Stille einblendet (bei 1 % ca. -25 dB, bei 5 % ca. -11 dB).
     //
-    // Pegelausgleich (26.10.2026): Trocken + Effekt wurde mit dem Regler im Mittel bis ca. +3 dB (50 %) bzw.
+    // Pegelausgleich: Trocken + Effekt wurde mit dem Regler im Mittel bis ca. +3 dB (50 %) bzw.
     // +3,9 dB (100 %) lauter (Messreihe: K-gewichtete Lautheit nach ITU-R BS.1770, 7 Klänge – Sägezahn, Akkorde,
     // Sinus, Dreieck, E-Piano, Rauschfläche, Streicherakkord). Der Ausgleich senkt das Gesamtsignal so weit ab, dass
     // es nur noch leicht lauter wird (ca. +0,1 / +0,3 / +0,5 / +0,7 / +1,0 dB bei 10 / 25 / 50 / 70 / 100 %) – wie

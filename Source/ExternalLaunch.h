@@ -3,8 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Additional terms under section 7 of the license (attribution, name): see NOTICE.md
 //
-// ExternalLaunch.h – andere Programme starten: Library-Ordner öffnen, Webseite öffnen, SFZ im Editor öffnen
-// (seit 20.11.2026).
+// ExternalLaunch.h – andere Programme starten: Library-Ordner öffnen, Webseite öffnen, SFZ im Editor öffnen.
 //
 // macOS und Windows: wie bisher über JUCE (Finder/Explorer, Standard-Browser, ChildProcess).
 //

@@ -1,4 +1,4 @@
-// Überblendungen (19.10.2026). Samples aus ../layer (dort erzeugen.py ausführen).
+// Überblendungen. Samples aus ../layer (dort erzeugen.py ausführen).
 // Taste 60: Grundton 220 Hz immer, dazu 660 Hz per Sustain-Pedal (CC 64) eingeblendet
 <region> sample=../layer/layer0.wav key=60 pitch_keycenter=60
 <region> sample=../layer/layer2.wav key=60 pitch_keycenter=60 xfin_locc64=0 xfin_hicc64=127

@@ -53,6 +53,14 @@ std::string withSuffix (const std::string& name, int n)
     const std::string suffix = "_" + std::to_string (n);
     return dot == std::string::npos ? name + suffix : name.substr (0, dot) + suffix + name.substr (dot);
 }
+
+// Letzter Ordner eines Pfads: "/Library/Piano/" → "Piano"
+std::string lastFolderOf (std::string folder)
+{
+    while (! folder.empty() && isPathSeparator (folder.back()))
+        folder.pop_back();
+    return fileNameOf (folder);
+}
 } // namespace
 
 ExsConversion convertExsToSfz (const std::string& exsPath, const std::string& samplesFolderName,
@@ -72,8 +80,8 @@ ExsConversion convertExsToSfz (const std::string& exsPath, const std::string& sa
         return result;
     }
 
-    // Loop Tune (EXS-Eigenheit, in SFZ nicht vorgesehen): Märmel spielt es nicht, warnt aber in „Loading notes“
-    // (wie der Sample Mapper). Im SFZ steht es zusätzlich als Kommentar (SFZWriter).
+    // Loop Tune (EXS-Eigenheit, in SFZ nicht vorgesehen): Märmel spielt es nicht, warnt aber in „Loading notes“.
+    // Im SFZ steht es zusätzlich als Kommentar (SFZWriter).
     {
         std::vector<std::string> names;
         for (const auto& z : exsInstrument.zones)
@@ -97,6 +105,19 @@ ExsConversion convertExsToSfz (const std::string& exsPath, const std::string& sa
                                        "support - loops may sound out of tune. Re-loop these samples: " + list);
         }
     }
+
+    // Stimmung des ganzen Instruments auf jede Zone rechnen, damit auch das von SAVE geschriebene SFZ in
+    // anderen Playern stimmt
+    const int coarse = exsInstrument.settings.get (14, 0);
+    const int fine   = exsInstrument.settings.get (15, 0);
+    if (coarse != 0 || fine != 0)
+        for (auto& zone : exsInstrument.zones)
+        {
+            // Ganze Halbtöne aus der Feinstimmung herausziehen, damit "tune" im SFZ zwischen -99 und 99 bleibt
+            const int cents = zone.tuneCents + fine;
+            zone.transpose += coarse + cents / 100;
+            zone.tuneCents  = cents % 100;
+        }
 
     // Gruppe und Zone zusammenführen: Zonen, die im EXS24 nie erklingen (Bereiche ohne
     // Überschneidung, Pan von Gruppe und Zone heben sich auf) oder deren Lautstärke begrenzt werden musste,
@@ -126,8 +147,14 @@ ExsConversion convertExsToSfz (const std::string& exsPath, const std::string& sa
     const auto slash = exsPath.find_last_of (kPathSeparators);
     const std::string exsFolder = (slash == std::string::npos) ? std::string() : exsPath.substr (0, slash + 1);
 
-    // Samples suchen: neben der EXS-Datei, im Unterordner mit dem Original-Ordnernamen, am Originalpfad.
-    // Gewählt wird der Ort, an dem die meisten Samples gefunden werden.
+    // Samples suchen: neben der EXS-Datei, im Unterordner mit dem Original-Ordnernamen, am Originalpfad und zuletzt
+    // im Ordner „<Instrumentenname> Samples“ neben der EXS-Datei (so legt auch SAVE die Samples ab).
+    // Gewählt wird zunächst der Ort, an dem die meisten Samples gefunden werden.
+    std::string instrumentName = fileNameOf (exsPath);
+    const auto dot = instrumentName.find_last_of ('.');
+    if (dot != std::string::npos && dot > 0)
+        instrumentName.resize (dot);
+    const std::string samplesFolder = exsFolder + instrumentName + " Samples";
     exs::SamplePathResult best;
     bool haveBest = false;
     // Abbruch-Prüfung im Callback, ohne den exs::-Code zu ändern: Bei gesetztem Flag gilt jede weitere Datei als
@@ -139,9 +166,9 @@ ExsConversion convertExsToSfz (const std::string& exsPath, const std::string& sa
         return fileExists (path);
     };
     for (auto strategy : { exs::SamplePathStrategy::NextToExs, exs::SamplePathStrategy::ExsFolderPlusSubfolder,
-                           exs::SamplePathStrategy::OriginalPath })
+                           exs::SamplePathStrategy::OriginalPath, exs::SamplePathStrategy::CustomFolder })
     {
-        auto candidate = exs::resolveSamplePaths (exsInstrument, exsFolder, strategy, {}, existsUnlessCancelled);
+        auto candidate = exs::resolveSamplePaths (exsInstrument, exsFolder, strategy, samplesFolder, existsUnlessCancelled);
         if (! haveBest || candidate.found > best.found)
         {
             best = candidate;
@@ -150,6 +177,32 @@ ExsConversion convertExsToSfz (const std::string& exsPath, const std::string& sa
         if (best.missing == 0)
             break;
     }
+
+    // Was dort fehlt, einzeln suchen: Die Samples eines Instruments können in verschiedenen Ordnern liegen, z. B. wenn
+    // mehrere Instrumente sich Samples teilen. Zuerst im eigenen Ordner des Samples, danach an den übrigen Orten.
+    for (size_t i = 0; i < exsInstrument.samples.size() && i < best.fullPaths.size(); ++i)
+    {
+        const exs::Sample& sample = exsInstrument.samples[i];
+        if (best.exists[i] || sample.deleted)
+            continue;
+        const std::string folders[] = { sample.path, exsFolder, exsFolder + lastFolderOf (sample.path), samplesFolder,
+                                        exsInstrument.samples.front().path };
+        for (std::string folder : folders)
+        {
+            if (folder.empty() && ! exsFolder.empty())
+                continue;                          // für dieses Sample ist kein Ordner gespeichert
+            if (! folder.empty() && ! isPathSeparator (folder.back()))
+                folder += '/';
+            if (! existsUnlessCancelled (folder + sample.name))
+                continue;
+            best.fullPaths[i] = folder + sample.name;
+            best.exists[i] = true;
+            ++best.found;
+            --best.missing;
+            break;
+        }
+    }
+
     if (cancel != nullptr && cancel->load())
     {
         result.cancelled = true;
@@ -207,6 +260,8 @@ ExsConversion convertExsToSfz (const std::string& exsPath, const std::string& sa
     options.includeLoops = true;
     result.sfzText = exs::writeSfz (exsInstrument, options);
 
+    result.startValues = startValuesFromExs (exsInstrument.settings);
+
     for (const auto& w : exsInstrument.warnings)
         result.warnings.push_back ("EXS: " + w);
     result.ok = true;
@@ -236,6 +291,7 @@ std::unique_ptr<Instrument> loadExsInstrument (const std::string& exsPath, const
     }
 
     auto instrument = loadInstrumentFromText (conversion.sfzText, exsPath, guard);
+    instrument->startValues = conversion.startValues;
     for (auto it = conversion.warnings.rbegin(); it != conversion.warnings.rend(); ++it)
         if (it->rfind ("EXS: ", 0) == 0)
             instrument->warnings.insert (instrument->warnings.begin(), *it);

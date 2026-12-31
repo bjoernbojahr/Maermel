@@ -9,7 +9,7 @@
 // Laden spielt die EXS-Datei nur im Speicher (keine Dateien werden angelegt).
 // Erst beim Speichern (Save) entsteht daneben eine SFZ-Datei, auf die dann das Preset verweist;
 // wahlweise werden die gefundenen Samples in "<Instrument> Samples" daneben kopiert.
-// Die Instrument-Parameter des EXS (Filter, Hüllkurven ...) werden noch nicht übernommen.
+// Klangeinstellungen (Filter, Hüllkurven ...) werden als Startwerte in die Regler übernommen (StartValues.h).
 //
 // Herkunft des Formatwissens: ermittelt durch Analyse selbst erstellter EXS-Dateien (Björn Bojahrs eigene
 // Library, ursprünglich vor über 20 Jahren); kein Code und keine Dokumentation von Apple verwendet, nichts
@@ -33,6 +33,7 @@ struct ExsConversion
     bool ok = false;
     std::string error;
     std::string sfzText;                 // fertiger SFZ-Text
+    StartValues startValues;             // Startwerte für die Regler (Filter, Hüllkurven, LFOs ...)
 
     struct Copy { std::string source; std::string targetName; };
     std::vector<Copy> copies;            // nur wenn Samples kopiert werden sollen
@@ -48,7 +49,7 @@ struct ExsConversion
 //                         wenn sie darin liegen, sonst absolut).
 // samplesFolderName gesetzt: Samples werden in diesen Unterordner kopiert (Liste in 'copies');
 //                         gleichnamige Samples aus verschiedenen Ordnern bekommen "_2", "_3" ...
-// cancel: optionales Abbruch-Flag (siehe MemoryGuard). Die Samplesuche an drei Orten öffnet je Sample und Ort eine
+// cancel: optionales Abbruch-Flag (siehe MemoryGuard). Die Samplesuche an vier Orten öffnet je Sample und Ort eine
 // Datei – auf Netzlaufwerken kann das dauern; bei gesetztem Flag endet sie sofort, Ergebnis mit cancelled = true.
 ExsConversion convertExsToSfz (const std::string& exsPath, const std::string& samplesFolderName = {},
                                const std::atomic<bool>* cancel = nullptr);

@@ -117,7 +117,7 @@ int LibraryIndex::Folder::countInstruments() const
 LibraryIndex::LibraryIndex()
     : juce::Thread ("Maermel Library")
 {
-    // Eigene Datei „Maermel-Global.settings“ (seit 15.10.2026). Vorher hieß sie „Maermel.settings“ – unter Windows
+    // Eigene Datei „Maermel-Global.settings“. Früher hieß sie „Maermel.settings“ – unter Windows
     // derselbe Pfad wie die Einstellungsdatei der JUCE-Standalone-Hülle (%APPDATA%\Maermel\Maermel.settings: JUCE
     // nimmt dort ohne Ordnernamen den Programmnamen als Ordner). Beide schrieben abwechselnd ihren kompletten Stand
     // hinein; die Standalone-Hülle überschrieb beim Beenden Library-Pfad, GUI-Größe usw. (Mac: getrennte Pfade).

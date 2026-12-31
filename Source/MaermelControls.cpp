@@ -6,6 +6,7 @@
 // MaermelControls.cpp – Märmel
 
 #include "MaermelControls.h"
+#include "engine/Envelope.h"
 
 #include <cmath>
 #include <utility>
@@ -249,6 +250,7 @@ ChoiceButtons::ChoiceButtons (juce::RangedAudioParameter& parameter, std::vector
 
 VelMarker::VelMarker (juce::Slider& mainFader, juce::RangedAudioParameter& fractionParameter)
     : main (mainFader),
+      maxFraction (fractionParameter.getNormalisableRange().end),
       attachment (fractionParameter, [this] (float v) { fraction = v; repaint(); })
 {
     main.addListener (this);
@@ -277,7 +279,7 @@ float VelMarker::yForProportion (float proportion) const
 
 float VelMarker::markerY() const
 {
-    return yForProportion (mainNorm() * fraction);
+    return yForProportion (Envelope::hardKnob (mainNorm(), fraction));
 }
 
 void VelMarker::paint (juce::Graphics& g)
@@ -297,7 +299,10 @@ void VelMarker::setFromY (float y)
     const float span = juce::jmax (1.0f, yBottom - yTop);
     const float pos = juce::jlimit (0.0f, 1.0f, (yBottom - y) / span);
     const float m = mainNorm();
-    const float f = m > 0.001f ? juce::jlimit (0.0f, 1.0f, pos / m) : 1.0f;
+    float f = 1.0f;
+    const bool onFader = std::abs (y - yForProportion (m)) < 0.01f;       // angehalten: genau 100 %
+    if (! onFader && (m > 0.001f || pos > m))
+        f = juce::jlimit (0.0f, maxFraction, Envelope::arrowFromHardKnob (m, pos));
     attachment.setValueAsPartOfGesture (f);
     if (onChange) onChange (f);
 }
@@ -310,13 +315,14 @@ void VelMarker::mouseDown (const juce::MouseEvent& e)
     if (! dragging)
         return;
     attachment.beginGesture();
+    faderStop.begin (e.position.y, yForProportion (mainNorm()));
     setFromY (e.position.y);
 }
 
 void VelMarker::mouseDrag (const juce::MouseEvent& e)
 {
     if (dragging)
-        setFromY (e.position.y);
+        setFromY (faderStop.move (e.position.y, yForProportion (mainNorm())));
 }
 
 void VelMarker::mouseUp (const juce::MouseEvent&)

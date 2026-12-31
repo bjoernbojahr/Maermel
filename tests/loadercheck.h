@@ -8,16 +8,16 @@
 // Meldung), Format, Kanäle, Samplerate, Frames, Bittiefe, alle Werte, Loop, Grundton – und die drei
 // Kopfdaten-Funktionen (Grundton, Loop, Speicherbedarf).
 //
-// Gewollte Abweichungen (siehe Planung 1.0.4) werden als "gewollt" mit Grund gemeldet:
+// Gewollte Abweichungen (seit 1.0.4) werden als "gewollt" mit Grund gemeldet:
 //   - neue, genauere Meldungen für beschädigte Dateien (kleine Chunks zu kurz, Wave-List);
-//   - 24 Bit im 4-Byte-Container, deren Ausrichtung 1.0.3 falsch erkannt hat (Punkt 8);
+//   - 24 Bit im 4-Byte-Container, deren Ausrichtung 1.0.3 falsch erkannt hat;
 //   - Speicherschätzung 0 für Formate, die nicht geladen werden können;
 //   - Kopfdaten-Funktionen nach den Regeln des Ladens: Der neue Wert muss mit dem übereinstimmen, was das (neue)
 //     Laden liefert;
 //   - Dateien mit mehr als 1000 Chunks, zu kurze kleine Chunks (smpl 16 … 35, AIFF-INST unter 14, SSND unter 8,
 //     MARK unter 2 Bytes), kleine Chunks, die über das Dateiende reichen, und unplausible Chunk-Kennungen (die
 //     Kopfdaten-Funktionen laufen jetzt wie das Laden weiter) – das erkennt der Vergleich selbst an den Chunks der
-//     Datei. Verschiedene Audiodaten gelten dabei NIE als gewollt (außer Punkt 8).
+//     Datei. Verschiedene Audiodaten gelten dabei NIE als gewollt (außer bei dieser Ausrichtung).
 // Alles andere ist ein Fehler.
 
 #pragma once
@@ -43,7 +43,7 @@ inline bool isNewDamageMessage (const std::string& e)
 }
 
 // Einfache Bestandsaufnahme der Chunks auf oberster Ebene (Schritt immer mit Füllbyte) – nur, um gewollte
-// Abweichungen bei beschädigten Dateien zu erkennen. Jedes Merkmal entspricht einer Regel aus Punkt 1 der Planung.
+// Abweichungen bei beschädigten Dateien zu erkennen. Jedes Merkmal entspricht einer der Regeln oben.
 struct ChunkFacts
 {
     int count = 0;
@@ -184,14 +184,14 @@ inline CheckResult compareLoaders (const std::string& path)
         else if (! sameVector (n.int32Data, o.int32Data, d))
         {
             problem = "int32Data verschieden ab Wert " + std::to_string (d);
-            // Punkt 8: 1.0.3 hat nur 65536 Werte angesehen; neu um genau 8 Bit verschoben = Ausrichtung korrigiert
+            // 1.0.3 hat nur 65536 Werte angesehen; neu um genau 8 Bit verschoben = Ausrichtung korrigiert
             bool shifted = n.int32Data.size() == o.int32Data.size() && n.bitsPerSample == 24;
             for (size_t k = 0; shifted && k < o.int32Data.size(); ++k)
                 if (n.int32Data[k] != (int32_t) ((uint32_t) o.int32Data[k] << 8)
                     && o.int32Data[k] != (int32_t) ((uint32_t) n.int32Data[k] << 8))
                     shifted = false;
             if (shifted)
-                reason = "24 Bit im 4-Byte-Container: Ausrichtung jetzt richtig erkannt (Punkt 8)";
+                reason = "24 Bit im 4-Byte-Container: Ausrichtung jetzt richtig erkannt";
         }
         else if (! sameVector (n.floatData, o.floatData, d))
             problem = "floatData verschieden ab Wert " + std::to_string (d);

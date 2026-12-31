@@ -1,4 +1,4 @@
-# Märmel – Pegel einzelner Frequenzen in Zeitfenstern messen (Überblendungs-Test, 19.10.2026)
+# Märmel – Pegel einzelner Frequenzen in Zeitfenstern messen (Überblendungs-Test)
 # Aufruf: python3 pruefen.py ausgabe.wav 220,660 0.2,0.7,1.2
 # Erwartet: ev-pedal 660 Hz aus/an/aus; ev-wheel 1100 Hz 0 / halb / voll; ev-vel 220 voll, beide 0,71, 660 voll
 import struct, array, math, sys

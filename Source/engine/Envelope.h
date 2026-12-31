@@ -16,7 +16,7 @@
 //
 // Pro Stimme (beim Anschlag festgelegt):
 //   Velocity: Attack- und Decay-Zeit liegen zwischen der Zeit bei Velocity 1 (Hauptregler) und
-//             der Zeit bei Velocity 127 (VelA/VelD, nie länger). Interpoliert wird im Bereich
+//             der Zeit bei Velocity 127 (VelA nie länger, VelD auch länger). Interpoliert wird im Bereich
 //             der Reglerstellung (Zeit^(1/4)), damit mittlere Anschläge nicht zu früh "kippen".
 //   Key:      alle Zeiten × 2^(−Key × (Note − 60) / 12), also kürzer nach oben, länger nach unten.
 //
@@ -57,6 +57,24 @@ public:
     static float timeFromKnob (float x) noexcept
     {
         return x <= 0.0f ? 0.0f : 10.0f * std::pow (std::min (1.0f, x), kTimeCurveExponent);
+    }
+
+    // Reglerstellung für harten Anschlag aus Fader und Pfeil (Vel Attack, Vel Decay).
+    // arrow bis 1: Anteil des Faders. Darüber (nur Vel Decay): Weg vom Fader bis ganz oben, 2 = ganz oben.
+    // Ein bloßes Vielfaches ginge nicht, weil der Fader auf 0 stehen kann.
+    static float hardKnob (float fader, float arrow) noexcept
+    {
+        if (arrow <= 1.0f)
+            return fader * arrow;
+        return fader + (arrow - 1.0f) * (1.0f - fader);
+    }
+
+    // Umkehrung: Stellung des Pfeils, damit für harten Anschlag die Reglerstellung hard gilt
+    static float arrowFromHardKnob (float fader, float hard) noexcept
+    {
+        if (hard > fader)
+            return 1.0f + (hard - fader) / (1.0f - fader);   // fader ist hier immer unter 1
+        return fader > 0.0f ? hard / fader : 1.0f;
     }
 
     // T-Regler −1 ... +1 (Schritte −64 ... +64) → Zeit für 20 dB, mit Vorzeichen.
@@ -171,7 +189,7 @@ public:
                 const float previous = level;
                 level = target + (level - target) * (stage == Stage::Decay ? decayCoeff : sustainCoeff);
 
-                // Decay → Sustain, sobald das Ziel erreicht ist. Zweite Bedingung (seit 20.11.2026): Bei langem Decay
+                // Decay → Sustain, sobald das Ziel erreicht ist. Zweite Bedingung: Bei langem Decay
                 // wird der Schritt pro Sample irgendwann kleiner als die Rechengenauigkeit von float, und der Pegel
                 // bleibt knapp neben dem Ziel stehen (z. B. Decay 10 s bei 44,1 kHz: 0,006 darüber). Ohne diese
                 // Bedingung blieb die Hüllkurve dann für immer im Decay, und eine Änderung am Sustain-Regler wirkte
@@ -225,8 +243,8 @@ public:
     bool isActive() const noexcept   { return stage != Stage::Idle; }
 
     // Sustain-Phase ohne hörbaren Pegel und ohne Aussicht auf Anstieg: Sustain-Regler auf 0 (dann ist auch das Ziel
-    // von T immer 0) und Pegel unter −100 dB. Benutzt für vom Pedal gehaltene Stimmen (seit 23.11.2026, siehe Synth).
-    // Bewusst endet die Hüllkurve in diesem Zustand NICHT selbst (geprüft und verworfen am 25.11.2026): Bei gedrückter
+    // von T immer 0) und Pegel unter −100 dB. Benutzt für vom Pedal gehaltene Stimmen (siehe Synth).
+    // Bewusst endet die Hüllkurve in diesem Zustand NICHT selbst (geprüft und verworfen): Bei gedrückter
     // Taste muss die Stimme weiterlaufen, denn
     //  - der Sustain-Regler kann sie während der Note wieder anheben,
     //  - DC → Volume (z. B. Aftertouch) hebt den Sustain an (sustainLift im Synth) – so kann eine Note per Druck
